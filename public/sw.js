@@ -21,6 +21,9 @@ const PRECACHE = [
   "/js/login.js",
   "/js/offline.js",
   "/icons/icon-192.png",
+  "/icons/icon-512.png",
+  "/icons/maskable-512.png",
+  "/icons/apple-touch-icon.png",
   "/icons/favicon.svg"
 ];
 
