@@ -1,0 +1,22 @@
+{
+  "name": "personal-hub",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Personal hub: habits, to-dos, school, workouts, cooking, triathlon and DragonVale in one installable app",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "migrate": "node core/migrate.js",
+    "user:create": "node scripts/create-user.js",
+    "icons": "node scripts/make-icons.js",
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "pg": "^8.23.1"
+  }
+}
