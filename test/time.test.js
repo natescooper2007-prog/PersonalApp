@@ -1,6 +1,14 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { isValidTimeZone, localDate, addDays, startOfLocalDay, today } = require("../core/time");
+const {
+  isValidTimeZone,
+  localDate,
+  localDateTime,
+  localDateTimeToInstant,
+  addDays,
+  startOfLocalDay,
+  today
+} = require("../core/time");
 
 const TORONTO = "America/Toronto";
 const HOUR = 60 * 60 * 1000;
@@ -10,6 +18,27 @@ test("localDate uses the user's zone, not UTC", () => {
   assert.equal(localDate(TORONTO, new Date("2026-12-17T04:30:00Z")), "2026-12-16");
   assert.equal(localDate(TORONTO, new Date("2026-12-17T05:00:00Z")), "2026-12-17");
   assert.equal(localDate("Asia/Tokyo", new Date("2026-12-17T15:00:00Z")), "2026-12-18");
+});
+
+test("local date-times convert in the user's zone and round-trip", () => {
+  const winter = localDateTimeToInstant(TORONTO, "2026-12-17T19:30");
+  assert.equal(winter.toISOString(), "2026-12-18T00:30:00.000Z");
+  assert.equal(localDateTime(TORONTO, winter), "2026-12-17T19:30");
+  const summer = localDateTimeToInstant(TORONTO, "2026-07-01T19:30");
+  assert.equal(summer.toISOString(), "2026-07-01T23:30:00.000Z");
+});
+
+test("local date-time rejects invalid and nonexistent daylight-saving times", () => {
+  assert.throws(() => localDateTimeToInstant(TORONTO, "2026-02-30T12:00"), /Invalid date/);
+  assert.throws(() => localDateTimeToInstant(TORONTO, "2026-03-08T02:30"), /does not exist/);
+  assert.throws(() => localDateTimeToInstant(TORONTO, "2026-03-08T24:00"), /valid local date/);
+});
+
+test("ambiguous daylight-saving local times choose the earlier instant", () => {
+  assert.equal(
+    localDateTimeToInstant(TORONTO, "2026-11-01T01:30").toISOString(),
+    "2026-11-01T05:30:00.000Z"
+  );
 });
 
 test("startOfLocalDay is local midnight in winter and summer", () => {

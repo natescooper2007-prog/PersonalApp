@@ -334,6 +334,189 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .school-placeholder p + p { margin-top: 4px; }
 .muted { color: var(--muted); }
 
+.home-school-caption { margin: -4px 4px 8px; }
+
+.home-deadline {
+  border-left: 4px solid var(--border);
+  padding-left: 12px;
+}
+
+.home-deadline.is-urgent {
+  border-left-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 7%, var(--surface));
+}
+
+.home-deadline.is-urgent .home-deadline-title > span:first-of-type {
+  color: var(--danger);
+  font-weight: 650;
+}
+
+.home-deadline.is-done {
+  color: var(--muted);
+  background: color-mix(in srgb, var(--muted) 6%, var(--surface));
+}
+
+.home-deadline.is-done .home-deadline-title { opacity: 0.65; }
+
+.home-deadline-title {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.home-deadline-title > strong { font-size: 0.82rem; }
+.home-deadline-meta { color: var(--muted); font-size: 0.82rem; }
+
+.school-tabs {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0 16px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.school-tab {
+  min-height: 42px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.school-tab.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 650;
+}
+
+.school-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.school-controls select,
+.deadline-form input,
+.deadline-form select,
+.deadline-form textarea,
+.course-form input {
+  width: 100%;
+  min-height: 46px;
+  padding: 8px 11px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.school-content .button-primary { min-height: 46px; padding: 0 14px; }
+
+.deadline-form, .course-form {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.deadline-form label, .course-form label {
+  display: grid;
+  gap: 5px;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.deadline-form textarea { resize: vertical; }
+
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.button-secondary {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.danger-text { color: var(--danger); }
+.deadline-group { margin: 20px 0; }
+.deadline-group .section-heading { margin-top: 0; }
+
+.deadline-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.deadline-card {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-left: 5px solid var(--accent);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.deadline-card.is-done { color: var(--muted); opacity: 0.72; }
+
+.course-color-0 { border-left-color: #3478a8; }
+.course-color-1 { border-left-color: #9b59a1; }
+.course-color-2 { border-left-color: #25866b; }
+.course-color-3 { border-left-color: #c17a22; }
+.course-color-4 { border-left-color: #bd4d62; }
+.course-color-5 { border-left-color: #6373b7; }
+.course-color-6 { border-left-color: #738a2c; }
+.course-color-7 { border-left-color: #b15c32; }
+
+.deadline-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 8px;
+}
+
+.deadline-main .checklist-label { grid-column: 1 / -1; }
+.deadline-title { font-weight: 650; }
+.deadline-due { color: var(--muted); font-size: 0.85rem; }
+
+.course-badge {
+  justify-self: start;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--accent);
+  font-size: 0.82rem;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deadline-details { margin-top: 8px; }
+.deadline-details summary { color: var(--accent); cursor: pointer; font-size: 0.88rem; }
+.deadline-details p { margin: 8px 0 0; overflow-wrap: anywhere; }
+.deadline-details .form-actions { margin-top: 10px; }
+
+.course-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px 10px 16px;
+}
+
+.course-setting-row + .course-setting-row { border-top: 1px solid var(--border); }
+.course-setting-copy { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.settings-course-list { margin: 16px 0 24px; }
+
 /* ---------- Login / offline ---------- */
 
 .login-page {

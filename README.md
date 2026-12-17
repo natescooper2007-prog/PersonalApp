@@ -35,6 +35,27 @@ The service worker caches the app's CSS, JS and icons, never your data. After a 
 - In Chrome DevTools → Application: the manifest has no errors, the service worker is "activated and running", and the install button appears in the address bar.
 - Turn off the network (DevTools → Network → Offline) and reload: you see the "You're offline" page.
 
+## Step 4 manual test checklist
+
+- Run `npm run migrate` against the development Neon branch, then restart the app.
+- In Settings, add a course with a nickname and aliases. Confirm it appears in the
+  School class dropdown; archive and reactivate it, and confirm old deadlines remain.
+- Add a deadline for each type. Confirm choosing **Other** requires a description,
+  date/time is interpreted in the account time zone, and optional weight and notes
+  appear in details.
+- Check, uncheck, edit and delete manual deadlines. Confirm the School filters,
+  week groupings, color coding, history, source details and course nickname render.
+- Confirm upcoming Home deadlines show course nickname, type and due date/time.
+  Complete an item and confirm it is gray and moves below unchecked deadlines.
+  Confirm an unchecked deadline within 48 hours is red and at the top.
+- Confirm deadlines disappear from Home after they pass but remain in School
+  history. Verify a due time at the user's local midnight boundary on a DST date.
+- With a second test user, confirm their courses and deadlines are not visible or
+  editable by the first user.
+- Pending email approvals and Google Calendar schedule remain placeholders until
+  those integrations are built in later steps.
+- Run `npm test`.
+
 ## Production deployment (Neon + Render)
 
 This app uses Neon for PostgreSQL and Render for hosting. Migrations are intentionally

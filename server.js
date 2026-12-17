@@ -107,6 +107,7 @@ function createApp({
   // ---- Everything below needs a logged-in user ----
   app.use("/api", auth.requireUser, (req, _res, next) => {
     // "Today" always means today in the user's own time zone, computed here on the server.
+    req.now = () => new Date(now ? now() : Date.now());
     req.today = () => time.today(req.user.time_zone, new Date(now ? now() : Date.now()));
     next();
   });

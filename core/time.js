@@ -57,10 +57,56 @@ function localDate(timeZone, instant = new Date()) {
   return `${p.year}-${pad(p.month)}-${pad(p.day)}`;
 }
 
+function validDateParts(dateString) {
+  const [year, month, day] = parseDate(dateString);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() + 1 !== month ||
+    date.getUTCDate() !== day
+  ) {
+    throw new Error(`Invalid date: ${dateString}`);
+  }
+  return [year, month, day];
+}
+
 function parseDate(dateString) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateString);
   if (!match) throw new Error(`Invalid date: ${dateString}`);
   return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function localDateTimeToInstant(timeZone, localDateTime) {
+  if (typeof localDateTime !== "string") throw new Error("A local date and time are required.");
+  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})$/.exec(localDateTime);
+  if (!match) throw new Error("Use a valid local date and time.");
+  const [, dateString, hourString, minuteString] = match;
+  const [year, month, day] = validDateParts(dateString);
+  const hour = Number(hourString);
+  const minute = Number(minuteString);
+  if (hour > 23 || minute > 59) throw new Error("Use a valid local date and time.");
+  const wallClock = Date.UTC(year, month - 1, day, hour, minute);
+  const offsets = new Set();
+  for (let delta = -36; delta <= 36; delta += 6) {
+    offsets.add(offsetMs(timeZone, new Date(wallClock + delta * 60 * 60 * 1000)));
+  }
+  const matches = [...offsets]
+    .map((offset) => new Date(wallClock - offset))
+    .filter((instant) => {
+      const parts = zonedParts(timeZone, instant);
+      return parts.year === year && parts.month === month && parts.day === day &&
+        parts.hour === hour && parts.minute === minute;
+    })
+    .sort((left, right) => left - right);
+  if (matches.length === 0) {
+    throw new Error("That local time does not exist because the clock changes for daylight saving time.");
+  }
+  return matches[0];
+}
+
+function localDateTime(timeZone, instant) {
+  const parts = zonedParts(timeZone, instant);
+  return `${parts.year}-${pad(parts.month)}-${pad(parts.day)}T${pad(parts.hour)}:${pad(parts.minute)}`;
 }
 
 function addDays(dateString, days) {
@@ -90,6 +136,8 @@ function today(timeZone, instant = new Date()) {
 module.exports = {
   isValidTimeZone,
   localDate,
+  localDateTime,
+  localDateTimeToInstant,
   addDays,
   startOfLocalDay,
   today
