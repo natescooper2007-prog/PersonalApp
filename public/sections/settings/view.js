@@ -26,10 +26,21 @@ function garminStatusCard(status) {
   );
 }
 
+function recipeSiteCard(status) {
+  if (!status) return el("p", { class: "muted" }, "Recipe site status is unavailable right now.");
+  if (!status.configured) return el("p", { class: "muted" }, status.message);
+  if (!status.connected) return el("p", { class: "view-error", role: "alert" }, status.message);
+  return el("div", { class: "card detail-card" },
+    el("div", { class: "detail-row" }, el("span", {}, "Grocery list"), el("span", {}, "Connected")),
+    el("div", { class: "detail-row" }, el("span", {}, "Items on the list"), el("span", {}, String(status.itemCount)))
+  );
+}
+
 export async function render(root, { session, api }) {
   let courses;
   let calendarWarning = "";
   const garminStatus = api.get("/api/workouts/garmin/status").catch(() => null);
+  const recipeStatus = api.get("/api/cooking/status").catch(() => null);
   try {
     const result = await api.get("/api/school/calendar/classes");
     courses = result.courses;
@@ -50,6 +61,8 @@ export async function render(root, { session, api }) {
     coursesSection({ api, courses, calendarWarning }),
     el("h2", { class: "section-heading" }, "Garmin"),
     garminStatusCard(await garminStatus),
+    el("h2", { class: "section-heading" }, "Recipe site"),
+    recipeSiteCard(await recipeStatus),
     el("h2", { class: "section-heading" }, "Session"),
     el("ul", { class: "link-list" },
       el("li", {},

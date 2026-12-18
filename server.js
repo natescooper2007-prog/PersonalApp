@@ -12,6 +12,7 @@ const time = require("./core/time");
 const { startBrightspaceScheduler } = require("./core/brightspace-sync");
 const { createEmailWebhookRouter } = require("./sections/school/email-webhook");
 const { createGarminService, startGarminScheduler } = require("./core/garmin-sync");
+const { startGroceryClearScheduler } = require("./core/grocery-clear");
 
 const PUBLIC_DIR = path.join(__dirname, "public");
 
@@ -188,6 +189,9 @@ if (require.main === module) {
       startGarminScheduler({ service: garmin });
     } else {
       console.info("Garmin sync is disabled; GARMIN_API_KEY is unset.");
+    }
+    if (!startGroceryClearScheduler({ database })) {
+      console.info("Grocery end-of-day clear is disabled; the recipe site is not configured.");
     }
   });
 }

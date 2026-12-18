@@ -1,0 +1,390 @@
+/* Cooking: grocery list and recipe idea board. Prefix ck-. */
+
+.ck-page { display: grid; gap: 14px; }
+.ck-mode-switch { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ck-content { min-width: 0; }
+
+.ck-status { min-height: 0; margin: 0 4px; color: var(--accent); font-size: 0.9rem; }
+.ck-status:empty { display: none; }
+.ck-status.is-error { color: var(--danger); }
+.ck-warning { margin: 0 4px 10px; color: var(--course-3); font-size: 0.85rem; }
+.ck-problem { display: grid; gap: 10px; justify-items: start; }
+.ck-problem h2 { margin: 0; font-size: 1.05rem; }
+.ck-problem p { margin: 0; }
+.ck-empty p { margin: 0 0 4px; }
+
+/* ---------- Grocery list ---------- */
+
+.ck-grocery-body { display: grid; gap: 12px; }
+
+.ck-add-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+}
+
+.ck-add-input {
+  min-height: 48px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+  line-height: 1.4;
+  resize: none;
+}
+
+.ck-add-button { min-height: 48px; }
+.ck-add-button svg { width: 18px; height: 18px; }
+
+.ck-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ck-count { margin: 0 4px; font-size: 0.88rem; }
+.ck-toolbar-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
+.ck-icon-only { width: 44px; padding: 0; }
+.ck-icon-only svg { width: 20px; height: 20px; }
+
+.ck-category { display: grid; gap: 6px; }
+
+.ck-category-heading {
+  margin: 6px 4px 0;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ck-items { margin: 0; padding: 0; list-style: none; }
+.ck-item + .ck-item { border-top: 1px solid var(--border); }
+
+.ck-item-line {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+}
+
+.ck-check-target {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 48px;
+  min-height: 48px;
+  cursor: pointer;
+}
+
+.ck-check { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+
+.ck-item-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 11px 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.ck-amount { color: var(--accent); font-weight: 650; }
+.ck-pantry { align-self: center; }
+
+.ck-item.is-checked .ck-item-text { color: var(--text-muted); text-decoration: line-through; }
+/* Checked = bought: grayed out until Clear checked or the end of the day. */
+.ck-item.is-checked { opacity: 0.6; }
+.ck-item.is-checked .ck-amount { color: var(--text-muted); }
+
+.ck-edit-input { flex: 1; min-width: 0; margin: 2px 0; }
+
+.ck-more-button,
+.ck-row-button,
+.ck-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--text-muted);
+}
+
+.ck-more-button svg, .ck-row-button svg, .ck-handle svg { width: 20px; height: 20px; }
+.ck-more-button:hover, .ck-more-button:focus-visible,
+.ck-handle:hover, .ck-handle:focus-visible { background: var(--surface-2); color: var(--text); }
+
+.ck-item-recipes {
+  margin: -8px 44px 8px 48px;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.ck-item-menu {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px 10px;
+  padding: 4px 12px 12px 48px;
+}
+
+.ck-move-field { display: grid; gap: 4px; min-width: 0; }
+.ck-menu-label { margin: 0; color: var(--text-muted); font-size: 0.8rem; font-weight: 650; }
+.ck-menu-note { grid-column: 1 / -1; margin: 0; font-size: 0.82rem; }
+.ck-delete-button svg { width: 18px; height: 18px; }
+
+/* ---------- Recipe board ---------- */
+
+.ck-board-body { display: grid; gap: 12px; }
+.ck-board-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+.ck-board-tab {
+  flex-direction: column;
+  gap: 1px;
+  min-height: 52px;
+  padding: 4px 2px;
+  line-height: 1.15;
+}
+
+.ck-tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 0.78rem; }
+.ck-tab-count { font-size: 0.92rem; font-weight: 750; }
+
+.ck-board-tab.is-drop-target {
+  outline: 3px dashed var(--accent);
+  outline-offset: -3px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.ck-columns { display: grid; gap: 14px; }
+.ck-column { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 10px; min-width: 0; }
+
+.ck-column-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ck-column-heading h2 { margin: 0 4px; font-size: 1rem; line-height: 1.25; }
+.ck-column-count { font-weight: 600; }
+.ck-column-add svg { width: 18px; height: 18px; }
+
+.ck-card-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-height: 56px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ck-column-empty { padding: 16px 12px; border: 1px dashed var(--border); border-radius: var(--radius); font-size: 0.88rem; }
+.ck-card-list:has(.ck-placeholder) .ck-column-empty { display: none; }
+
+.ck-card { padding: 4px 4px 4px 0; }
+.ck-card.is-editing { padding: 14px; }
+.ck-card.is-dragging { display: none; }
+
+.ck-card-line { display: flex; align-items: flex-start; }
+
+.ck-handle { cursor: grab; touch-action: none; }
+
+.ck-card-copy {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  padding: 11px 0 10px;
+}
+
+.ck-card-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  color: var(--text);
+  font-weight: 650;
+  text-decoration: none;
+  overflow-wrap: break-word;
+  min-width: 0;
+  max-width: 100%;
+}
+
+a.ck-card-title { color: var(--text); }
+a.ck-card-title:hover span { text-decoration: underline; }
+.ck-external { flex: none; width: 14px; height: 14px; color: var(--text-muted); }
+.ck-site-chip { color: var(--accent); overflow: visible; }
+.ck-card-host { font-size: 0.8rem; }
+
+.ck-card-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.88rem;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.ck-card-menu {
+  display: grid;
+  gap: 8px;
+  padding: 2px 8px 10px 44px;
+}
+
+.ck-confirm p { margin: 0; }
+.ck-menu-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.ck-menu-row .button { flex: 1 1 auto; }
+.ck-menu-row .button svg { width: 18px; height: 18px; }
+
+.ck-placeholder {
+  border: 2px dashed var(--accent);
+  border-radius: var(--radius);
+  background: rgba(63, 182, 139, 0.08);
+}
+
+.ck-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 50;
+  margin: 0;
+  list-style: none;
+  pointer-events: none;
+  opacity: 0.92;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+  border-color: var(--accent);
+}
+
+body.ck-dragging, body.ck-dragging * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
+
+.ck-add-panel { display: grid; gap: 12px; }
+.ck-add-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ck-add-heading h2 { margin: 0; font-size: 1rem; }
+.ck-mode-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.ck-card-form { display: grid; gap: 10px; }
+.ck-field { display: grid; gap: 4px; font-size: 0.85rem; font-weight: 650; }
+.ck-note-input { resize: vertical; }
+
+.ck-picker { display: grid; gap: 10px; }
+
+.ck-search {
+  position: relative;
+  display: block;
+}
+
+.ck-search svg {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  width: 20px;
+  height: 20px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.ck-search .form-control { padding-left: 40px; }
+
+.ck-picker-results { max-height: 50vh; overflow-y: auto; }
+.ck-picker-results p { margin: 4px; }
+.ck-picker-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+
+.ck-picker-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+  text-align: left;
+}
+
+.ck-picker-item:hover, .ck-picker-item:focus-visible { border-color: var(--accent); }
+.ck-picker-title { font-weight: 650; overflow-wrap: anywhere; }
+.ck-picker-tags { width: 100%; font-size: 0.8rem; }
+
+/* Phones: one column at a time, picked with the tabs. */
+@media (max-width: 719px) {
+  .ck-column:not(.is-active) { display: none; }
+  .ck-column-heading h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .ck-column-heading { justify-content: flex-end; }
+}
+
+/* Wider: all three columns side by side; tabs are not needed. */
+@media (min-width: 720px) {
+  .ck-board-tabs { display: none; }
+  /* The page is capped at 640px; the board breaks out of it, centered, up to 1080px. */
+  .ck-columns {
+    --ck-board-width: min(1080px, calc(100vw - 48px));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: start;
+    width: var(--ck-board-width);
+    margin-inline: calc((100% - var(--ck-board-width)) / 2);
+  }
+  .ck-column { padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
+}
+
+/* ---------- Copy ---------- */
+
+.ck-copy-button svg { width: 18px; height: 18px; }
+.ck-copy-button.is-copied { border-color: var(--accent); color: var(--accent); }
+.ck-copy-buffer { position: fixed; top: 0; left: -9999px; width: 1px; height: 1px; opacity: 0; }
+.ck-manual-panel { display: grid; gap: 10px; }
+.ck-manual-panel p { margin: 0; }
+.ck-manual-copy { resize: vertical; font-size: 0.95rem; }
+
+/* ---------- Sometimes need ---------- */
+
+.ck-grocery-page { display: grid; gap: 28px; }
+
+.ck-sometimes {
+  display: grid;
+  gap: 12px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+
+.ck-sometimes-heading { margin: 0 4px; font-size: 1.15rem; }
+.ck-sometimes-hint { margin: -6px 4px 0; font-size: 0.88rem; }
+.ck-some-list { margin: 0; padding: 0; list-style: none; }
+.ck-some-item + .ck-some-item { border-top: 1px solid var(--border); }
+.ck-some-item.is-dragging { display: none; }
+.ck-some-item .ck-item-text { padding-left: 0; }
+
+.ck-on-list { align-self: center; border-color: var(--accent); color: var(--accent); }
+
+.ck-plus-button { color: var(--accent); }
+.ck-plus-button:disabled { color: var(--text-muted); opacity: 0.6; cursor: default; }
+.ck-plus-button:disabled:hover { background: none; }
+.ck-trash-button:hover, .ck-trash-button:focus-visible { color: var(--danger); }
+
+.ck-some-edit { display: grid; gap: 8px; padding: 0 12px 12px 44px; }
+.ck-some-confirm { display: grid; gap: 8px; padding: 12px; }
+.ck-some-confirm p { margin: 0; overflow-wrap: anywhere; }
+
+.ck-ghost-row {
+  padding: 0;
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.ck-row-placeholder { border-radius: 10px; }

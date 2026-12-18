@@ -340,6 +340,51 @@ rejects the key, Settings and Workouts show "Garmin key invalid or expired". Cre
 key, update `GARMIN_API_KEY` on Render, and the next sync picks it up after the redeploy.
 The key is used only on the server; it is never logged or sent to the browser.
 
+### Recipe website (Cooking)
+
+Cooking reads and edits the grocery list on your recipe website (Nate's Kitchen) and
+lists its recipes for the recipe board. The site's list is the only copy: the hub stores
+no grocery items, only your category corrections and the recipe board.
+
+1. On the recipe website, create an API key for your account with **read and write**
+   access to the grocery list (scope `grocery:write`). The site shows the key once.
+2. Set `RECIPE_SITE_URL` (the site's address, e.g. `https://your-site.onrender.com`) and
+   `RECIPE_SITE_API_KEY` in local `.env` and in Render Environment. Paste each value
+   alone: no quotes, no comment on the same line.
+3. Deploy and run `npm run migrate` (this applies `011_cooking.sql`).
+
+Settings shows **Recipe site: Connected** when the key works. A read-only key shows "The
+recipe site key is read-only"; a revoked key shows "Recipe site key invalid or revoked".
+The key is used only on the server; it is never logged or sent to the browser.
+
+**Grocery list.** Type or paste items, one per line ("2 onions", "500 g ground beef");
+the hub splits each line into amount and name, and the site combines duplicates. The
+list sorts itself: Produce, Cereal and bakery, Pasta, Meat, Canned goods, Snacks and
+drinks, Dry goods and spices, Frozen, Dairy (sour cream, butter, other dairy, yogurt,
+cheese, milk), then Frozen pizza last. Anything whose name ends in "pizza" is frozen
+pizza ("pizza sauce" and "pizza dough" are not). A keyword map sorts most items; names it
+doesn't know go to Claude once, in one batch (names only), and the answer is remembered.
+Moving an item with **… → Move to** is remembered for that name and always wins over the
+keyword map and Claude. Ticks, edits and deletes are saved on the site, so the website
+shows the same list. Ticked items stay grayed out for the rest of the day; **Clear
+checked** deletes them now, and otherwise they are deleted after midnight in your time
+zone (when the list next loads, and hourly while the server is awake). **Copy** copies
+the unticked items as plain text, by category, ready to paste into Notes or a message.
+
+**Sometimes need.** Under the grocery list: things you buy now and then (dish soap,
+batteries). Stored in the hub only and kept until you delete them (trash button, with a
+confirm). Tap **+** to put one on the grocery list; it stays on Sometimes and shows
+**On list** while it's on the list unticked. The list is A to Z until you drag a row by
+its handle (or use the arrow keys on the handle, or Move up/down after tapping its name);
+**Sort A–Z** goes back to alphabetical. **Copy** copies it one item per line.
+Migration `012_sometimes_items.sql` adds its table.
+
+**Recipe board.** Three columns: Want to make, Have the stuff to make, Want to add to my
+website. On a phone, tabs show one column at a time; drag a card by its handle (⋮⋮) to
+reorder it, or onto a tab to move it to the top of that column. From 720px wide all three
+columns show side by side. The **…** menu moves cards without dragging. Add a card by
+title, link or note, or pick a recipe from your website.
+
 ### 5. Apply migrations
 
 After the first deployment starts, open **Shell** in the Render dashboard and run:
