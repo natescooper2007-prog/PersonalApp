@@ -10,7 +10,13 @@ Same setup as Nate's Kitchen: Node + Express serving plain HTML/CSS/JS (no build
 2. Copy `.env.example` to `.env` and fill it in:
    - `DATABASE_URL`: in Neon, create a project (or a database in an existing one) for this app, make a **dev** branch, and copy its **pooled** connection string.
    - `SESSION_SECRET`: `openssl rand -hex 32`
-   - `TOKEN_ENCRYPTION_KEY`: `openssl rand -base64 32` (32 random bytes, base64). It encrypts Google and Strava OAuth tokens in the database, which arrive in steps 7 and 9. Use a different key in production than in dev. Keep it safe: if it changes, stored tokens can't be read, and you'll have to reconnect Google and Strava.
+   - `TOKEN_ENCRYPTION_KEY`: `openssl rand -base64 32` (32 random bytes, base64). It encrypts Google OAuth tokens in the database (step 7). Use a different key in production than in dev. Keep it safe: if it changes, stored tokens can't be read, and you'll have to reconnect Google.
+   - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: create a Google OAuth **Web application** client as described below.
+   - `GOOGLE_REDIRECT_URI`: locally, `http://localhost:3000/api/school/google/callback`.
+   - `ANTHROPIC_API_KEY`: required to extract syllabus deadlines. Keep it private.
+   - `ANTHROPIC_MODEL`: defaults to `claude-sonnet-5-5`.
+   - `EMAIL_WEBHOOK_SECRET`: `openssl rand -hex 32`; shared only with your Gmail Apps Script.
+   - `GARMIN_API_KEY`: your Garmin Connect Personal API key, as described in the Workouts setup below. Leave it empty to turn Garmin sync off.
 3. Run `npm run migrate` to create the tables.
 4. Create your login (there is no signup page): `npm run user:create -- nate`. You'll be asked for a password of 10+ characters. The time zone defaults to `America/Toronto`; pass `--time-zone Area/City` to change it. To change the password later: `npm run user:create -- nate --reset-password`, which also logs out every device.
 5. Run `npm start` and open http://localhost:3000.
@@ -52,9 +58,24 @@ The service worker caches the app's CSS, JS and icons, never your data. After a 
   history. Verify a due time at the user's local midnight boundary on a DST date.
 - With a second test user, confirm their courses and deadlines are not visible or
   editable by the first user.
-- Pending email approvals and Google Calendar schedule remain placeholders until
-  those integrations are built in later steps.
+- Connect Google Calendar in School > Schedule. Confirm today's events and the rest
+  of this week's events use the account time zone, and calendar course codes appear in
+  the class dropdown and Settings.
+- Label a test email `deadlines`, review the extracted candidates in School > Pending,
+  and confirm that skipping and approving each candidate works.
+- Upload a text-based syllabus PDF in School. Confirm inferred years and default
+  11:59 PM times, resolve vague dates, choose/create the course, and review any
+  Brightspace duplicate warning before saving. Recurring items require individually
+  entered dates; the importer never generates occurrences.
 - Run `npm test`.
+
+## School courses: cleanup, Archive and Trash
+
+- Courses from Brightspace, Google Calendar, syllabus uploads and email reviews are matched by course code (`ECSE-200-001/002`, `Fall 2026 - ECSE-200` and `ECSE 200` are one course). A new spelling becomes an alias.
+- After each sync, names that still don't match go to Claude in one batch (`ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`; only course names, statuses and deadline counts are sent). Duplicates merge into the existing course; non-courses go to Trash with Claude's reason. A name with a clear course code (after a term, or with a section number) is never trashed. If Claude is unavailable, the course stays active and is reviewed at the next sync.
+- Courses whose term has ended move to Archive automatically (Fall ends Dec 31, Winter Apr 30, Summer Aug 31). The term comes from the name, or from the course's last deadline. A course you restore from Archive stays active.
+- Settings → School courses: Archive and Trash buttons on each course; collapsed Archived and Trash sections with Restore; "Delete forever" (from Trash) moves the deadlines to another course or deletes them; "Merge into…" in the edit form; "Clean up courses" previews merges, trash, archive and clean names, and applies only the ticked items.
+- Syncs never re-create an archived, trashed, merged or deleted course. Archived deadlines stay in History; trashed ones are hidden everywhere.
 
 ## Production deployment (Neon + Render)
 
@@ -115,12 +136,209 @@ In the Render service, open **Environment**, add these variables, and save:
 | `SESSION_SECRET` | Run `openssl rand -hex 32` locally and use that private value |
 | `TOKEN_ENCRYPTION_KEY` | Run `openssl rand -base64 32` locally and use that private value |
 | `NODE_ENV` | `production` |
+| `BRIGHTSPACE_FEED_URL` | Your private Brightspace iCal feed URL |
+| `ANTHROPIC_API_KEY` | Your private Anthropic API key |
+| `ANTHROPIC_MODEL` | `claude-sonnet-5-5` |
+| `EMAIL_WEBHOOK_SECRET` | Shared random secret for the Gmail Apps Script webhook |
+| `GOOGLE_CLIENT_ID` | OAuth Web client ID from Google Cloud |
+| `GOOGLE_CLIENT_SECRET` | OAuth Web client secret from Google Cloud |
+| `GOOGLE_REDIRECT_URI` | `https://<your-service>.onrender.com/api/school/google/callback` |
+| `GARMIN_API_KEY` | Your Garmin Connect Personal API key (the key only, no comment) |
 
 `PORT` is provided automatically by Render. Do not add `PORT=3000` to the production
 service.
 
 Keep a separate `TOKEN_ENCRYPTION_KEY` for development and production. Do not change
 the production key after OAuth tokens are stored.
+
+### Brightspace deadline sync
+
+Set `BRIGHTSPACE_FEED_URL` in the local `.env` file or the Render service's Environment
+settings. Keep this private URL out of source control and browser code. When configured,
+the web process syncs once at startup and then hourly. The timer only runs while the
+web process is awake; on Render's free web service, inactivity sleep pauses hourly
+runs until the next request wakes the service.
+
+Events whose summary ends in `- Due` are imported. Course names are read from locations
+such as `Fall 2026 - ECSE-200-001/002`; synced courses appear in the existing School
+class dropdown and can be nicknamed or deactivated in Settings. Feed events are
+deduplicated by their iCal UID and matched to an existing deadline with the same course,
+title, and local due date. Syncs update only unedited feed-owned deadlines and remove
+stale feed-owned rows; manual, syllabus, and edited deadlines are preserved. Because
+the feed URL is one global environment variable, sync refuses to run if more than one
+app user exists rather than assigning the private feed to the wrong account.
+
+To run a one-time sync locally, use `npm run sync:brightspace` with `DATABASE_URL` and
+`BRIGHTSPACE_FEED_URL` set. The existing School migration already provides the
+`deadline_sources` table used for feed deduplication.
+
+### Syllabus deadline extraction
+
+Set `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` locally or in the Render service
+environment. The upload accepts text-based PDFs up to 10 MB and 300 pages. The PDF
+and extracted text are sent to Claude for processing, held in memory, and not stored;
+only the editable deadline candidates are saved in `syllabus_uploads`.
+Scanned/image-only PDFs are not supported. Missing credentials and Claude API errors
+are shown in the School screen.
+
+For a minimal live connectivity check, run `npm run check:claude` locally with those
+environment variables set. It sends only “Reply with exactly the word OK.” using the
+configured model, not a PDF or syllabus text. If this succeeds while syllabus upload
+fails, the structured extraction request is the likely issue; if it fails, its
+Anthropic error details identify the credential, credit, or model problem.
+
+Run `npm run migrate` to apply `004_syllabus.sql`, `005_google_calendar.sql`, and
+`006_email_messages.sql` before using the syllabus importer, Calendar connection, or
+email approvals.
+Review items before saving: unclear dates stay unresolved, dates without a time default
+to 11:59 PM in the account time zone and require confirmation, and inferred years are
+flagged. Course names are matched by aliases and course code; unmatched courses can be
+confirmed and created in the review. Possible Brightspace duplicates with a similar
+title in the same course within seven days offer merge, separate-save, or skip choices.
+A merge links the syllabus source without changing the Brightspace deadline.
+
+### Google Calendar schedule and class discovery
+
+The app requests only
+[`https://www.googleapis.com/auth/calendar.readonly`](https://developers.google.com/identity/protocols/oauth2/scopes#calendar).
+Calendar events are fetched from the primary calendar when needed and are not saved
+in the database. Course codes matching patterns such as `COMP 202` in event titles or
+locations are added to School courses; existing nicknames and archived courses are
+preserved.
+
+#### Configure Google Cloud
+
+Use the Google Cloud project you plan to use for Gmail as well, so future Gmail
+authorization can use the same OAuth app and client.
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), select that project.
+2. Open **APIs & Services > Library**, find **Google Calendar API**, and click **Enable**.
+3. Open **Google Auth Platform > Branding**. Configure the app name and user-support
+   email. For a personal Google account, choose **External** under **Audience**; add
+   your Google account under **Test users** while the app is in Testing.
+4. Open **Google Auth Platform > Data Access > Add or remove scopes**. Add only
+   `https://www.googleapis.com/auth/calendar.readonly` for this step, then save.
+5. Open **Google Auth Platform > Clients > Create client**. Choose **Web application**.
+   Add these exact **Authorized redirect URIs** (no JavaScript origins are needed):
+
+   ```text
+   http://localhost:3000/api/school/google/callback
+   https://<your-service>.onrender.com/api/school/google/callback
+   ```
+
+   Google requires the redirect URI in `GOOGLE_REDIRECT_URI` to exactly match one
+   registered URI, including scheme, path, case, and trailing slash. If you use a
+   custom Render domain, register that HTTPS callback instead.
+6. Copy the client ID and client secret into local `.env` and the Render service
+   Environment settings. Set the local redirect URI above and the exact production
+   callback URL in Render. Never put the client secret in frontend code or source
+   control.
+7. Run `npm run migrate`, open School > Schedule, and choose **Connect Google
+   Calendar**. Google will ask you to grant read-only calendar access.
+
+Google marks this Calendar scope as sensitive. Testing mode with your account listed
+as a test user is suitable for initial personal testing; Google can expire refresh
+tokens for external apps left in Testing after seven days, requiring reconnection.
+Moving an External app to Production may require OAuth verification for the sensitive
+scope and verified app-domain/privacy-policy details. See Google's current
+[OAuth consent configuration](https://developers.google.com/workspace/guides/configure-oauth-consent),
+[web-server OAuth flow](https://developers.google.com/identity/protocols/oauth2/web-server),
+and [verification guidance](https://developers.google.com/identity/protocols/oauth2/production-readiness/sensitive-scope-verification).
+
+Google OAuth tokens are encrypted with `TOKEN_ENCRYPTION_KEY`. Keep the production
+key stable; changing it requires reconnecting Google. Use the School > Schedule
+**Disconnect Google Calendar** button to delete the stored connection and revoke
+the locally stored tokens. To revoke Google's grant too, remove Personal Hub from
+your Google Account's third-party connections.
+
+### Gmail deadline intake
+
+The script in [`scripts/gmail-deadlines.gs`](scripts/gmail-deadlines.gs) reads messages
+with the Gmail label `deadlines`, sends each plain-text body to the HTTPS backend using
+a bearer secret, and adds `hub-processed` only after successful delivery. The backend
+deduplicates on Gmail message ID, sends the body to Claude for extraction, then discards
+it. It stores message headers and extracted review candidates, not the raw email body.
+Nothing is added to or changed in deadlines until you review the candidates. Email
+intake requires exactly one app owner account.
+
+#### Configure the backend
+
+1. Generate a long random secret locally with `openssl rand -hex 32`.
+2. Add it as `EMAIL_WEBHOOK_SECRET` in the Render service's **Environment** settings.
+   Do not put the secret in the Apps Script source file or commit it to the repository.
+3. Deploy the app, then open the Render **Shell** and run `npm run migrate` to apply
+   any outstanding migrations, including `006_email_messages.sql`.
+4. Use the deployed HTTPS address for the webhook; Apps Script cannot call your local
+   `localhost` server.
+
+#### Create and configure the Gmail Apps Script
+
+1. Sign in to the Gmail account receiving the forwarded McGill messages and open
+   [script.google.com](https://script.google.com/). Choose **New project**.
+2. Open `scripts/gmail-deadlines.gs` from this repository, copy its contents into the
+   Apps Script editor, and save the project. This runs as a time-driven script in your
+   Gmail account; do not deploy it as a web app.
+3. In Gmail, create a label named exactly `deadlines`. If you use a filter to label the
+   forwarded messages automatically, make sure it applies this label.
+4. In Apps Script, open **Project Settings** and add these **Script Properties**:
+
+   | Property | Value |
+   | --- | --- |
+   | `WEBHOOK_URL` | `https://<your-service>.onrender.com/api/school/email/webhook` |
+   | `WEBHOOK_SECRET` | The same value as Render's `EMAIL_WEBHOOK_SECRET` |
+
+5. In the Apps Script editor, select and run `sendLabeledDeadlineEmails` once. Review
+   and approve the requested Gmail and external-request permissions. The script creates
+   the `hub-processed` label after successful delivery.
+6. Select and run `installDeadlineEmailTrigger` once. It replaces any existing trigger
+   for this handler and installs a time-driven trigger that checks every five minutes.
+7. Label a test email `deadlines`; after the trigger runs, open School > Pending to
+   review its candidates. Each run checks up to five threads; failed deliveries remain
+   unprocessed and are retried.
+
+Use the Apps Script **Executions** page to inspect failures. The script logs HTTP status
+only, not email content or the shared secret. You can retry an email by removing its
+`hub-processed` label and running the handler again.
+
+### Garmin workouts
+
+The Workouts screen keeps the quick-log buttons and imports your Garmin Connect
+activities (runs, rides, swims, strength, yoga and more) through Garmin's
+[Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api),
+which reads only your own account. Only one environment variable is needed:
+
+1. Sign in to Garmin Connect on the web and open
+   [Personal API Token](https://connect.garmin.com/app/settings/personalApiToken).
+   Create a key and choose how long it lasts (30, 90 or 180 days, or one year). Garmin
+   shows the key **only once**, so copy it straight into `GARMIN_API_KEY` in local `.env`
+   and in Render Environment. Paste the key alone: no quotes, no comment on the same line.
+2. Deploy and run `npm run migrate` (this applies `008_garmin.sql`, which also removes the
+   old Strava tables).
+
+There is no access token to set up. The server exchanges the key for a bearer token
+itself (tokens last 24 hours and Garmin has no refresh tokens), keeps the token in
+memory only, and gets a new one when it is close to expiring.
+
+**Syncing.** The server syncs when it starts and then every hour, and the **Sync now**
+button on Workouts syncs on demand. The first sync imports the last 12 months; later
+syncs fetch only from the newest stored day onward. Like the Brightspace feed, the key
+belongs to the hub's only user. Sync is skipped while `GARMIN_API_KEY` is empty. A
+Render free service sleeps when idle, so hourly syncs only happen while it is awake;
+opening the app wakes it and runs a sync at startup.
+
+**What is stored** (`garmin_activities`): sport, name, start time, the day it counts on,
+duration (Garmin's timer time, pauses excluded), elapsed time, distance (meters) and
+elevation gain (meters; empty for pool swims and indoor sessions). An activity counts on
+the date it happened where you were (Garmin's local start time), so workouts while
+travelling land on the right day. A Garmin strength session is shown next to a Legs,
+Chest, Back or Shoulders quick log from the same day, and a yoga, mobility or pilates
+session next to that day's Stretch quick log, so a day you logged by hand is not counted
+twice. Activities deleted in Garmin are not removed from the hub.
+
+**When the key expires.** Garmin emails you about a week before a key expires. If Garmin
+rejects the key, Settings and Workouts show "Garmin key invalid or expired". Create a new
+key, update `GARMIN_API_KEY` on Render, and the next sync picks it up after the redeploy.
+The key is used only on the server; it is never logged or sent to the browser.
 
 ### 5. Apply migrations
 

@@ -1,4 +1,4 @@
-// Encrypts OAuth tokens (Google, Strava) before they are stored in the database.
+// Encrypts OAuth tokens (Google) before they are stored in the database.
 // Key: TOKEN_ENCRYPTION_KEY, 32 random bytes base64-encoded (openssl rand -base64 32).
 const crypto = require("node:crypto");
 

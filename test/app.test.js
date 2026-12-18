@@ -211,3 +211,72 @@ test("pages carry a strict Content-Security-Policy", async (t) => {
   assert.match(response.headers.get("content-security-policy"), /script-src 'self'/);
   assert.equal(response.headers.get("x-content-type-options"), "nosniff");
 });
+
+test("secret-protected Gmail intake is available before login without looking up a session", async (t) => {
+  const database = {
+    async query(sql) {
+      if (sql.includes("SELECT id, time_zone FROM users")) {
+        return { rows: [{ id: 1, time_zone: "America/Toronto" }] };
+      }
+      if (sql.includes("INSERT INTO email_messages")) return { rows: [{ id: "1" }] };
+      if (sql.includes("UPDATE email_messages SET status")) return { rows: [] };
+      throw new Error(`Unexpected SQL: ${sql}`);
+    }
+  };
+  const { request, store } = await startServer(t, {
+    database,
+    emailWebhookSecret: "test-webhook-secret-test-webhook-secret-test-webhook-secret-test-webhook-secret-",
+    emailExtractor: async () => []
+  });
+  const sessionLookups = store.calls.getSession;
+  const response = await request("/api/school/email/webhook", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer test-webhook-secret-test-webhook-secret-test-webhook-secret-test-webhook-secret-"
+    },
+    body: JSON.stringify({
+      messageId: "gmail-message-1",
+      sender: "professor@example.edu",
+      subject: "No deadlines",
+      receivedAt: "2026-12-17T15:00:00.000Z",
+      text: "Hello"
+    })
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { accepted: true, status: "ignored", duplicate: false });
+  assert.equal(store.calls.getSession, sessionLookups);
+});
+
+test("Garmin endpoints need a login and the old Strava webhook is gone", async (t) => {
+  const garminService = {
+    configured: true,
+    async sync() { throw new Error("must not sync without a login"); },
+    async getStatus() { throw new Error("must not read status without a login"); }
+  };
+  const { request } = await startServer(t, { garminService });
+
+  for (const [method, url] of [
+    ["GET", "/api/workouts/garmin/status"],
+    ["POST", "/api/workouts/garmin/sync"],
+    ["GET", "/api/workouts/strava/webhook?hub.mode=subscribe&hub.challenge=x&hub.verify_token=y"]
+  ]) {
+    const response = await request(url, { method });
+    assert.equal(response.status, 401, `${method} ${url}`);
+  }
+});
+
+test("Workouts sub-pages get the app shell and the registry marks them", async (t) => {
+  const { request } = await startServer(t);
+  for (const path of ["/workouts/log", "/workouts/log/12"]) {
+    const response = await request(path);
+    assert.equal(response.status, 303, path);
+    assert.equal(response.headers.get("location"), `/login?next=${encodeURIComponent(path)}`);
+  }
+  assert.equal((await request("/school/anything")).status, 404);
+
+  const registry = await (await request("/js/section-registry.js")).text();
+  const sections = JSON.parse(registry.replace(/^export const sections = /, "").replace(/;\s*$/, ""));
+  assert.equal(sections.find((section) => section.id === "workouts").subpages, true);
+  assert.equal(sections.find((section) => section.id === "school").subpages, undefined);
+});

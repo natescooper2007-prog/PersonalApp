@@ -10,6 +10,8 @@
     "start": "node server.js",
     "migrate": "node core/migrate.js",
     "user:create": "node scripts/create-user.js",
+    "check:claude": "node scripts/check-claude.js",
+    "sync:brightspace": "node scripts/sync-brightspace.js",
     "icons": "node scripts/make-icons.js",
     "test": "node --test test/"
   },
@@ -17,6 +19,12 @@
     "bcryptjs": "^3.0.3",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "googleapis": "^191.0.0",
+    "node-ical": "^0.25.6",
+    "pdfjs-dist": "4.8.69",
     "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3"
   }
 }

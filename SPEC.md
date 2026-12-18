@@ -8,7 +8,7 @@ A personal-improvement website and installable phone app (PWA) that pulls my day
 
 **Tech**
 
-- Deploy on Render, Postgres on Neon, same setup, language and framework as my recipe website. All secrets (Claude API, Google, Strava, recipe-site key, feed URL) in environment variables, never in frontend code.
+- Deploy on Render, Postgres on Neon, same setup, language and framework as my recipe website. All secrets (Claude API, Google, Garmin, recipe-site key, feed URL) in environment variables, never in frontend code.
 - Installable PWA, mobile-first, bottom navigation between sections.
 - Single user (me) with a simple login for now. Put a `user_id` on every table so I can invite selected people later.
 - Modular: each section gets its own routes, tables and UI, so new sections can be added without restructuring.
@@ -18,7 +18,7 @@ A personal-improvement website and installable phone app (PWA) that pulls my day
 1. Foundation: login, layout, navigation, PWA install.
 2. Home screen + general to-do lists.
 3. School: manual entry, then Brightspace feed sync, then syllabus upload, then Google Calendar, then email.
-4. Workout quick-log, then Strava/Garmin.
+4. Workout quick-log, then Garmin.
 5. Cooking: grocery list sorting and recipe board, then the recipe-site connection.
 6. Triathlon lists.
 7. DragonVale: dragon database import first, then owned dragons, then the breeding list, events, rift days and pathways.
@@ -88,11 +88,13 @@ Every school deadline lands in one list, from five sources:
 - A simple history: calendar or list of past sessions, plus how many days since I last did each.
 - Logging Stretch ticks Stretch on the home screen’s daily list.
 
-**Strava**
+**Garmin Connect** (replaced Strava, which needs a paid subscription)
 
-- Connect through a Strava API app with OAuth. New apps start in single-player mode, which is enough for me alone.
-- Pull my runs, rides and swims into the workout history automatically, and use a Strava webhook to know when new activities arrive.
-- Strava only: no separate Garmin integration.
+- Garmin Connect Personal API with my own API key (`GARMIN_API_KEY`); the server exchanges it for 24-hour tokens itself.
+- Import all my activities (runs, rides, swims, strength, yoga and so on) into the workout history: sport, name, start time, duration, distance and elevation.
+- Sync on startup, hourly, and with a Sync now button, fetching only activities newer than the last one stored.
+- A Garmin strength or yoga/stretch activity shows next to that day's quick-log entry, without counting the day twice.
+- If Garmin rejects the key, Settings says "Garmin key invalid or expired".
 
 ## Cooking
 
@@ -326,7 +328,7 @@ Add source 3 from SPEC.md: write the Google Apps Script for my Gmail that sends 
 **Step 9: Workouts**
 
 ```text
-Following the Workouts section of SPEC.md, build the quick-log buttons and history (logging Stretch ticks Stretch on the Home screen). Then add Strava: OAuth, importing my activities, and a webhook for new ones. Tell me what to set up on Strava's API settings page.
+Following the Workouts section of SPEC.md, build the quick-log buttons and history (logging Stretch ticks Stretch on the Home screen). Then add Garmin Connect through its Personal API (GARMIN_API_KEY): import my activities, sync on startup, hourly and with a Sync now button, and show strength and stretch sessions next to that day's quick log.
 ```
 
 **Step 10: Recipe website API key (in the recipe website’s repo)**

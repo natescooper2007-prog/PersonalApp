@@ -11,7 +11,35 @@ const PATHS = {
   idea: '<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3Z"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/>',
   chevron: '<path d="m9 6 6 6-6 6"/>',
-  logout: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5"/><path d="M5 12h11"/>'
+  logout: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5"/><path d="M5 12h11"/>',
+  // Workouts: muscle groups, sports and actions.
+  legs: '<path d="M9 3v7.5l-1.5 6 .5 4.5h3.5"/><path d="M14.5 3v6.5l1.5 6.5-.5 5H19"/>',
+  chest: '<path d="M5 5c2 1 4.5 1.5 7 1.5S17 6 19 5l1 5.5c-.5 5-3.5 8.5-8 9.5-4.5-1-7.5-4.5-8-9.5Z"/><path d="M7 10c1.5 1.5 3.5 1.5 5 0 1.5 1.5 3.5 1.5 5 0"/>',
+  back: '<path d="M12 3v18"/><path d="M9 6h6M8.5 10h7M8.5 14h7M9 18h6"/>',
+  shoulders: '<circle cx="12" cy="5" r="2"/><path d="M4 13c0-3 2-5.5 5-5.5h6c3 0 5 2.5 5 5.5"/><path d="M4 13v6M20 13v6M8.5 11v8M15.5 11v8"/>',
+  strength: '<path d="M6.5 6.5v11M17.5 6.5v11"/><path d="M3.5 9v6M20.5 9v6"/><path d="M6.5 12h11"/>',
+  stretch: '<circle cx="9" cy="4.5" r="1.8"/><path d="M10 8l2 6-2 7"/><path d="M12 14l4 7"/><path d="M10 8 6.5 11"/><path d="M10.5 9.5 18 4"/>',
+  yoga: '<circle cx="12" cy="5" r="1.8"/><path d="M12 8v6"/><path d="M5 11.5c2.5 0 4.5 1 7 2.5 2.5-1.5 4.5-2.5 7-2.5"/><path d="M4.5 19c2-1.5 5-2.5 7.5-2.5s5.5 1 7.5 2.5"/>',
+  run: '<circle cx="14.5" cy="4.5" r="1.8"/><path d="M8 20.5l2.5-5 3 2 .5 3.5"/><path d="M6.5 11l3-3 4 .8 2.2 3 3 .7"/><path d="M13.5 8.8 10.5 15.5"/>',
+  ride: '<circle cx="5.5" cy="16.5" r="3.5"/><circle cx="18.5" cy="16.5" r="3.5"/><path d="M5.5 16.5 9 9h6l3.5 7.5"/><path d="M9 9l3.5 7.5h-7"/><path d="M14 6h2l-1 3"/>',
+  swim: '<circle cx="16.5" cy="6.5" r="1.8"/><path d="M4 12.5l4.5-3 3 2.5 3.5-2"/><path d="M2 17c1.7 0 1.7 1.2 3.3 1.2S7 17 8.7 17s1.7 1.2 3.3 1.2S13.7 17 15.3 17s1.7 1.2 3.4 1.2S20.3 17 22 17"/>',
+  walk: '<circle cx="12.5" cy="4.5" r="1.8"/><path d="M9.5 21l2-6 2.5 2.5V21"/><path d="M8 12l2.5-4h3l2 3.5 2 1"/><path d="M11.5 15l1-7"/>',
+  hike: '<path d="M2.5 20 9 9l4 6.5 2.5-3.5 6 8Z"/><path d="M9 9V4l4 1.5-4 1.5"/>',
+  hiit: '<path d="M13 2.5 5 13.5h6l-1 8 8-11h-6Z"/>',
+  row: '<path d="M3 15.5h18l-2.5 4h-13Z"/><path d="M6 6l11 9.5"/><circle cx="11" cy="8" r="1.6"/>',
+  ski: '<circle cx="15" cy="4" r="1.7"/><path d="M3 18.5l17 3"/><path d="M7 13l3-4 4 1.5 1.5 4"/><path d="M10 9l-1.5 5.5 3.5 2"/>',
+  multisport: '<circle cx="15" cy="4.5" r="1.8"/><path d="M7 21l3.5-6 3 2.5V22"/><path d="M6 11.5 9.5 8l4 1.5 2.5 3.5 3 .5"/><path d="M13.5 9.5 10.5 15"/>',
+  other: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  "chevron-left": '<path d="m15 6-6 6 6 6"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16Z"/><path d="m13.5 6.5 4 4"/>',
+  archive: '<path d="M3 4h18v4H3Z"/><path d="M5 8v12h14V8"/><path d="M10 12h4"/>',
+  restore: '<path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v5h5"/>',
+  merge: '<path d="M6 3v6a6 6 0 0 0 6 6h6"/><path d="M6 21v-6"/><path d="M15 12l3 3-3 3"/>',
+  trash: '<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/>',
+  note: '<path d="M5 4h14v12l-4 4H5Z"/><path d="M15 20v-4h4"/><path d="M8.5 9h7M8.5 12.5h5"/>',
+  sync: '<path d="M20 12a8 8 0 0 1-14.3 4.9"/><path d="M4 12A8 8 0 0 1 18.3 7.1"/><path d="M18.5 3v4.5H14"/><path d="M5.5 21v-4.5H10"/>'
 };
 
 export function icon(name, className = "") {

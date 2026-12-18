@@ -1,0 +1,607 @@
+/* Workouts section (loaded by public/sections/workouts/view.js). Mobile first: laid out
+   for a 375px screen; every control is at least 44px tall. */
+
+:root {
+  --cat-strength: #ee8290;
+  --cat-stretch: #d08ce0;
+  --cat-run: #e99468;
+  --cat-ride: #b7c96a;
+  --cat-swim: #66bce8;
+  --cat-multisport: #98a9ed;
+  --cat-other: #9aa5a0;
+  --tone-good: var(--accent);
+  --tone-warn: #e5ae61;
+  --tone-bad: var(--danger);
+}
+
+.cat-strength { --cat: var(--cat-strength); }
+.cat-stretch { --cat: var(--cat-stretch); }
+.cat-run { --cat: var(--cat-run); }
+.cat-ride { --cat: var(--cat-ride); }
+.cat-swim { --cat: var(--cat-swim); }
+.cat-multisport { --cat: var(--cat-multisport); }
+.cat-other { --cat: var(--cat-other); }
+
+.wk-section { margin: 0 0 28px; }
+.wk-section > .section-heading { margin-top: 0; }
+
+/* ---------- Quick log ---------- */
+
+.wk-today-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 12px;
+}
+
+.wk-today-date {
+  min-width: 0;
+  margin: 0 0 0 4px;
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.wk-log-link { flex: none; gap: 6px; padding: 0 14px 0 10px; }
+.wk-log-link svg { width: 20px; height: 20px; }
+
+.wk-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.wk-quick-tile { position: relative; min-width: 0; }
+
+.wk-quick-main {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 4px;
+  width: 100%;
+  min-height: 84px;
+  padding: 18px 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.92rem;
+  font-weight: 650;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.wk-quick-main:active { transform: scale(0.98); }
+.wk-quick-main:disabled { opacity: 0.6; cursor: progress; }
+.wk-quick-icon svg { display: block; width: 26px; height: 26px; color: var(--accent); }
+.wk-quick-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.is-logged .wk-quick-main {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.is-logged .wk-quick-icon svg { color: var(--accent-text); }
+
+.wk-quick-check {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--accent-text);
+  color: var(--accent);
+}
+
+.wk-quick-check svg { width: 14px; height: 14px; stroke-width: 3; }
+
+.wk-quick-more {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 0 var(--radius) 0 12px;
+  background: none;
+  color: var(--accent-text);
+}
+
+.wk-quick-more svg { width: 20px; height: 20px; }
+
+.wk-quick-more.has-note::after {
+  content: "";
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid var(--accent);
+  border-radius: 50%;
+  background: var(--accent-text);
+}
+
+.wk-note-panel { display: grid; gap: 10px; margin-top: 10px; padding: 14px; }
+.wk-note-label { font-size: 0.9rem; font-weight: 650; }
+.wk-note-input { min-height: 84px; resize: vertical; }
+.wk-note-actions { display: flex; gap: 8px; }
+.wk-note-actions .button { flex: 1; }
+
+/* ---------- Days since ---------- */
+
+.wk-since-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.wk-since-tile {
+  display: grid;
+  min-width: 0;
+  padding: 10px 10px 9px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.wk-since-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.wk-since-label svg { flex: none; width: 16px; height: 16px; }
+.wk-since-label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.wk-since-value {
+  margin-top: 6px;
+  font-size: 1.75rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 750;
+  line-height: 1.1;
+}
+
+/* "Today" and "—" sit on the same baseline height as a number. */
+.wk-since-value.is-word { font-size: 1.25rem; line-height: 1.54; }
+.wk-since-unit { color: var(--text-muted); font-size: 0.75rem; line-height: 1.3; }
+
+.tone-good .wk-since-value { color: var(--tone-good); }
+.tone-warn .wk-since-value { color: var(--tone-warn); }
+.tone-bad .wk-since-value { color: var(--tone-bad); }
+.tone-never .wk-since-value { color: var(--text-muted); }
+
+/* ---------- History calendar ---------- */
+
+.wk-cal-card { display: grid; gap: 10px; padding: 12px 10px; }
+
+.wk-cal-summary {
+  margin: 0 6px;
+  font-size: 0.92rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.wk-cal-nav { display: flex; align-items: center; gap: 2px; }
+
+.wk-cal-month {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.wk-icon-button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--text);
+}
+
+.wk-icon-button:active { background: var(--surface-2); }
+.wk-icon-button svg { width: 22px; height: 22px; }
+.wk-today-button { flex: none; margin-left: 6px; padding: 0 14px; }
+
+.wk-cal-wrap { touch-action: pan-y; }
+.wk-cal-wrap.is-loading .wk-cal-grid { opacity: 0.55; }
+
+.wk-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.wk-cal-weekday {
+  padding-bottom: 4px;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 650;
+  text-align: center;
+}
+
+.wk-cal-day {
+  display: grid;
+  grid-template-rows: auto 8px;
+  justify-items: center;
+  align-content: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 50px;
+  padding: 4px 0;
+  border: 1.5px solid transparent;
+  border-radius: 10px;
+  background: none;
+  color: var(--text);
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.wk-cal-day.is-today { border-color: var(--accent); }
+.wk-cal-day.is-today .wk-cal-number { color: var(--accent); font-weight: 750; }
+.wk-cal-day.is-selected { background: var(--surface-2); border-color: var(--text-muted); }
+.wk-cal-day.is-selected.is-today { border-color: var(--accent); }
+.wk-cal-day.is-selected .wk-cal-number { font-weight: 750; }
+
+.wk-cal-dots { display: flex; align-items: center; gap: 3px; height: 8px; }
+
+.wk-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cat);
+}
+
+.wk-dot-more { color: var(--text-muted); font-size: 0.65rem; font-weight: 750; line-height: 1; }
+
+.wk-cal-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 0;
+  padding: 10px 6px 2px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  list-style: none;
+}
+
+.wk-cal-legend li { display: inline-flex; align-items: center; gap: 5px; }
+.wk-cal-legend .wk-dot { width: 8px; height: 8px; }
+
+/* ---------- Selected day ---------- */
+
+.wk-day-panel {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+  /* Keep the panel clear of the sticky header and the fixed bottom nav when scrolled to. */
+  scroll-margin-top: calc(var(--header-height) + env(safe-area-inset-top) + 12px);
+  scroll-margin-bottom: calc(var(--nav-height) + env(safe-area-inset-bottom) + 16px);
+}
+
+.wk-day-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 4px;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.wk-day-empty { display: grid; justify-items: start; gap: 12px; margin: 0; color: var(--text-muted); }
+.wk-day-empty p { margin: 0; }
+.wk-day-empty .button { gap: 6px; }
+.wk-day-empty .button svg { width: 18px; height: 18px; }
+
+.wk-entry-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.wk-entry { display: flex; align-items: flex-start; gap: 12px; padding: 12px; }
+
+.wk-entry-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--cat) 18%, transparent);
+  color: var(--cat);
+}
+
+.wk-entry-icon svg { width: 22px; height: 22px; }
+.wk-entry-body { display: grid; flex: 1; gap: 4px; min-width: 0; }
+
+.wk-entry-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wk-entry-title { min-width: 0; padding-top: 1px; line-height: 1.3; overflow-wrap: anywhere; }
+.wk-entry-top .chip { flex: none; }
+
+.wk-entry-stats {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.86rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.wk-entry-note { margin: 2px 0 0; font-size: 0.9rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.wk-entry-linked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 0.86rem;
+}
+
+.wk-entry-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.wk-entry-actions .button { gap: 6px; padding: 0 14px; }
+.wk-entry-actions .button svg { width: 18px; height: 18px; }
+.wk-delete { color: var(--danger); }
+.wk-confirm-text { flex: 1 1 100%; font-size: 0.9rem; }
+
+.button-danger {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: #1c0a0a;
+}
+
+.wk-chip-garmin { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); color: var(--accent); }
+.wk-chip-manual { border-color: color-mix(in srgb, var(--cat-multisport) 45%, var(--border)); color: var(--cat-multisport); }
+
+/* ---------- Garmin ---------- */
+
+.wk-garmin-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 12px 12px 16px;
+}
+
+.wk-garmin-text { display: grid; gap: 2px; min-width: 0; font-size: 0.9rem; }
+.wk-garmin-card .button { flex: none; gap: 6px; }
+.wk-garmin-card .button svg { width: 18px; height: 18px; }
+
+.wk-alert {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--danger);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  color: var(--danger);
+  font-size: 0.92rem;
+}
+
+/* ---------- Toast ---------- */
+
+.wk-toast {
+  position: fixed;
+  right: 16px;
+  bottom: calc(var(--nav-height) + env(safe-area-inset-bottom) + 12px);
+  left: 16px;
+  z-index: 20;
+  max-width: 608px;
+  margin: 0 auto;
+  padding: 12px 14px;
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  background: var(--surface-2);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+  font-size: 0.92rem;
+}
+
+.wk-toast.is-error { border-color: var(--danger); color: var(--danger); }
+
+/* ---------- Log workout page ---------- */
+
+.wk-log-form { display: grid; gap: 20px; }
+.wk-fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.wk-field { display: grid; gap: 6px; min-width: 0; }
+.wk-field-label { padding: 0; color: var(--text-muted); font-size: 0.85rem; font-weight: 650; }
+legend.wk-field-label { margin-bottom: 8px; }
+
+.wk-field-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.wk-sport-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.wk-sport-option { position: relative; min-width: 0; }
+
+.wk-sport-radio {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.wk-sport-tile {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 5px;
+  min-height: 70px;
+  padding: 8px 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.76rem;
+  font-weight: 650;
+  line-height: 1.15;
+  text-align: center;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.wk-sport-tile svg { width: 24px; height: 24px; color: var(--accent); }
+
+.wk-sport-radio:checked + .wk-sport-tile {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.wk-sport-radio:checked + .wk-sport-tile svg { color: var(--accent-text); }
+
+.wk-sport-radio:focus-visible + .wk-sport-tile {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.wk-log-form input[type="date"].form-control,
+.wk-log-form input[type="time"].form-control {
+  min-width: 0;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.wk-log-form textarea.form-control { min-height: 88px; resize: vertical; }
+
+.wk-duration {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.wk-unit-input { position: relative; min-width: 0; }
+.wk-unit-input .form-control { padding-right: 38px; font-variant-numeric: tabular-nums; }
+
+.wk-unit-input span {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+.wk-effort-head { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.wk-effort-value { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 700; }
+.wk-effort-clear { padding: 0 14px; }
+
+/* Beats the global input box style (app.css), which would draw a field around the slider. */
+.wk-log-form input[type="range"].wk-range {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.wk-range {
+  --f: 0;
+  --thumb: var(--accent);
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.wk-range[data-value="2"] { --f: 0.1111; }
+.wk-range[data-value="3"] { --f: 0.2222; }
+.wk-range[data-value="4"] { --f: 0.3333; }
+.wk-range[data-value="5"] { --f: 0.4444; }
+.wk-range[data-value="6"] { --f: 0.5556; }
+.wk-range[data-value="7"] { --f: 0.6667; }
+.wk-range[data-value="8"] { --f: 0.7778; }
+.wk-range[data-value="9"] { --f: 0.8889; }
+.wk-range[data-value="10"] { --f: 1; }
+.wk-range.is-unset { --f: 0; --thumb: var(--text-muted); }
+
+.wk-range::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(to right,
+    var(--accent) calc(13px + (100% - 26px) * var(--f)),
+    var(--border) 0);
+}
+
+.wk-range.is-unset::-webkit-slider-runnable-track { background: var(--border); }
+
+.wk-range::-webkit-slider-thumb {
+  width: 26px;
+  height: 26px;
+  margin-top: -10px;
+  border: 3px solid var(--bg);
+  border-radius: 50%;
+  background: var(--thumb);
+  box-shadow: 0 0 0 1px var(--thumb);
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.wk-range::-moz-range-track { height: 6px; border-radius: 999px; background: var(--border); }
+.wk-range::-moz-range-progress { height: 6px; border-radius: 999px; background: var(--accent); }
+.wk-range.is-unset::-moz-range-progress { background: transparent; }
+
+.wk-range::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border: 3px solid var(--bg);
+  border-radius: 50%;
+  background: var(--thumb);
+  box-shadow: 0 0 0 1px var(--thumb);
+}
+
+.wk-effort-scale {
+  display: flex;
+  justify-content: space-between;
+  margin-top: -6px;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.wk-form-error {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--danger);
+  border-radius: 12px;
+  color: var(--danger);
+}
+
+.wk-save { width: 100%; }

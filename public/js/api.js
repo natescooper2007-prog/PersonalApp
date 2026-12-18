@@ -1,14 +1,6 @@
 // Fetch helper for /api. A 401 anywhere sends you to the login page and back.
 
-async function request(method, url, body) {
-  const hasBody = body !== undefined;
-  const response = await fetch(url, {
-    method,
-    credentials: "same-origin",
-    headers: hasBody ? { "Content-Type": "application/json" } : {},
-    body: hasBody ? JSON.stringify(body) : undefined
-  });
-
+async function handleResponse(response, url) {
   if (response.status === 401 && !url.startsWith("/api/auth/")) {
     const next = location.pathname + location.search;
     location.assign(`/login?next=${encodeURIComponent(next)}`);
@@ -20,15 +12,43 @@ async function request(method, url, body) {
   if (!response.ok) {
     const error = new Error(data?.error || `Request failed (${response.status}).`);
     error.status = response.status;
+    error.data = data;
     throw error;
   }
   return data;
 }
 
+async function request(method, url, body, { timeoutMs } = {}) {
+  const hasBody = body !== undefined;
+  const response = await fetch(url, {
+    method,
+    credentials: "same-origin",
+    headers: hasBody ? { "Content-Type": "application/json" } : {},
+    body: hasBody ? JSON.stringify(body) : undefined,
+    signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined
+  });
+
+  return handleResponse(response, url);
+}
+
+async function uploadPdf(url, file) {
+  const response = await fetch(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      "Content-Type": "application/pdf",
+      "X-File-Name": encodeURIComponent(file.name)
+    },
+    body: file
+  });
+  return handleResponse(response, url);
+}
+
 export const api = {
   get: (url) => request("GET", url),
-  post: (url, body = {}) => request("POST", url, body),
+  post: (url, body = {}, options) => request("POST", url, body, options),
   put: (url, body = {}) => request("PUT", url, body),
   patch: (url, body = {}) => request("PATCH", url, body),
-  delete: (url) => request("DELETE", url)
+  delete: (url) => request("DELETE", url),
+  uploadPdf: (url, file) => uploadPdf(url, file)
 };

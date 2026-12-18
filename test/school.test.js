@@ -5,19 +5,20 @@ const path = require("node:path");
 const express = require("express");
 const { createRouter } = require("../sections/school/routes");
 const { today } = require("../core/time");
+const { createTestDatabase, createUser } = require("./helpers/pglite");
 
 const NOW = new Date("2026-12-18T04:30:00.000Z");
 
-async function startSchoolServer(t, database) {
+async function startSchoolServer(t, database, userId = 7) {
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
-    req.user = { id: 7, time_zone: "America/Toronto" };
+    req.user = { id: userId, time_zone: "America/Toronto" };
     req.now = () => new Date(NOW);
     req.today = () => today(req.user.time_zone, req.now());
     next();
   });
-  app.use("/api/school", createRouter({ database }));
+  app.use("/api/school", createRouter({ database, courseReviewer: null }));
   app.use((error, _req, res, _next) => {
     res.status(error.status || 500).json({ error: error.message });
   });
@@ -85,6 +86,86 @@ test("Home deadline query uses local 14-day bounds and sorts urgent and complete
   assert.equal(observed.values[0], 7);
   assert.equal(observed.values[1].toISOString(), NOW.toISOString());
   assert.equal(observed.values[2].toISOString(), "2026-12-31T05:00:00.000Z");
+});
+
+test("upcoming School deadlines mark only unfinished items due within two days as urgent", async (t) => {
+  let observedSql;
+  const database = {
+    async query(sql) {
+      observedSql = sql.replace(/\s+/g, " ");
+      return {
+        rows: [
+          {
+            id: "1", course_id: "11", canonical_name: "MATH 262", nickname: "calc",
+            title: "Due soon", type: "assignment", custom_type: null,
+            due_at: new Date("2026-12-20T04:30:00.000Z"), weight: null, source: "manual",
+            status: "approved", notes: null, user_edited: false
+          },
+          {
+            id: "2", course_id: "11", canonical_name: "MATH 262", nickname: "calc",
+            title: "Due later", type: "assignment", custom_type: null,
+            due_at: new Date("2026-12-20T04:30:01.000Z"), weight: null, source: "manual",
+            status: "approved", notes: null, user_edited: false
+          },
+          {
+            id: "3", course_id: "11", canonical_name: "MATH 262", nickname: "calc",
+            title: "Already done", type: "assignment", custom_type: null,
+            due_at: new Date("2026-12-19T04:30:00.000Z"), weight: null, source: "manual",
+            status: "done", notes: null, user_edited: false
+          }
+        ]
+      };
+    }
+  };
+  const base = await startSchoolServer(t, database);
+  const response = await fetch(`${base}/deadlines`);
+  assert.equal(response.status, 200);
+  const { deadlines } = await response.json();
+  assert.deepEqual(deadlines.map(({ title, urgent }) => [title, urgent]), [
+    ["Due soon", true],
+    ["Due later", false],
+    ["Already done", false]
+  ]);
+  assert.match(observedSql, /ORDER BY d\.due_at ASC, d\.id ASC/);
+});
+
+test("School History sorts newest deadlines first on the server, including equal-date ids", async (t) => {
+  let observed;
+  const database = {
+    async query(sql, values) {
+      observed = { sql: sql.replace(/\s+/g, " "), values };
+      return {
+        rows: [
+          {
+            id: "22", course_id: "11", canonical_name: "MATH 262", nickname: "calc",
+            title: "Most recent", type: "assignment", custom_type: null,
+            due_at: new Date("2026-12-17T20:00:00Z"), weight: null, source: "manual",
+            status: "done", notes: null, user_edited: false
+          },
+          {
+            id: "21", course_id: "11", canonical_name: "MATH 262", nickname: "calc",
+            title: "Same time, lower id", type: "assignment", custom_type: null,
+            due_at: new Date("2026-12-17T20:00:00Z"), weight: null, source: "manual",
+            status: "approved", notes: null, user_edited: false
+          },
+          {
+            id: "9", course_id: "11", canonical_name: "MATH 262", nickname: "calc",
+            title: "Oldest", type: "assignment", custom_type: null,
+            due_at: new Date("2026-12-16T20:00:00Z"), weight: null, source: "manual",
+            status: "done", notes: null, user_edited: false
+          }
+        ]
+      };
+    }
+  };
+  const base = await startSchoolServer(t, database);
+  const response = await fetch(`${base}/deadlines?history=true&courseId=11`);
+  assert.equal(response.status, 200);
+  const { deadlines } = await response.json();
+
+  assert.match(observed.sql, /ORDER BY d\.due_at DESC, d\.id DESC/);
+  assert.deepEqual(observed.values, [7, "11", true, NOW]);
+  assert.deepEqual(deadlines.map((deadline) => deadline.id), ["22", "21", "9"]);
 });
 
 test("manual deadline creation validates the user's course and stores local time as an instant", async (t) => {
@@ -168,36 +249,44 @@ test("School APIs report database configuration errors as an explicit response",
 });
 
 test("course creation scopes aliases to the signed-in user and commits atomically", async (t) => {
-  const statements = [];
-  const client = {
-    async query(sql, values) {
-      statements.push({ sql: sql.trim(), values });
-      if (sql.includes("INSERT INTO courses")) {
-        return { rows: [{ id: "19", canonical_name: "MATH 262", nickname: "calc", active: true }] };
-      }
-      return { rows: [] };
-    },
-    release() {}
-  };
-  const database = { async connect() { return client; } };
-  const base = await startSchoolServer(t, database);
-  const response = await fetch(`${base}/courses`, {
+  const database = await createTestDatabase();
+  t.after(() => database.close());
+  const other = await createUser(database, { username: "other" });
+  const owner = await createUser(database);
+  // Another user's identical alias must not clash: aliases are per user.
+  await database.query("INSERT INTO courses (user_id, canonical_name) VALUES ($1, 'Other course')", [other.id]);
+  await database.query(
+    `INSERT INTO course_aliases (user_id, course_id, alias, normalized_alias)
+     SELECT $1, id, 'Calculus', 'calculus' FROM courses WHERE user_id = $1`,
+    [other.id]
+  );
+  const base = await startSchoolServer(t, database, owner.id);
+  const create = (body) => fetch(`${base}/courses`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      canonicalName: "MATH 262",
-      nickname: "calc",
-      aliases: ["Calculus", "math262"]
-    })
+    body: JSON.stringify(body)
   });
+
+  const response = await create({ canonicalName: "MATH 262", nickname: "calc", aliases: ["Calculus", "math262"] });
   assert.equal(response.status, 201);
   const result = await response.json();
-  assert.deepEqual(result.aliases, ["Calculus", "math262", "calc"]);
-  assert.equal(statements[0].sql, "BEGIN");
-  assert.equal(statements.at(-1).sql, "COMMIT");
-  const aliasInsert = statements.find((entry) => entry.sql.includes("INSERT INTO course_aliases"));
-  assert.equal(aliasInsert.values[0], 7);
-  assert.deepEqual(aliasInsert.values[2], ["Calculus", "math262", "calc"]);
+  assert.deepEqual([...result.aliases].sort(), ["Calculus", "calc", "math262"]);
+  assert.equal(result.status, "active");
+  const { rows } = await database.query(
+    "SELECT user_id, name_edited FROM courses WHERE canonical_name = 'MATH 262'"
+  );
+  assert.deepEqual(rows, [{ user_id: owner.id, name_edited: true }]);
+
+  // The same code under another spelling is refused instead of duplicated.
+  const duplicate = await create({ canonicalName: "MATH-262-001" });
+  assert.equal(duplicate.status, 409);
+  assert.match((await duplicate.json()).error, /already in your courses as “MATH 262”/);
+
+  // An alias clash rolls the whole creation back.
+  const clash = await create({ canonicalName: "PHYS 142", aliases: ["Calculus"] });
+  assert.equal(clash.status, 409);
+  const { rows: phys } = await database.query("SELECT id FROM courses WHERE canonical_name = 'PHYS 142'");
+  assert.equal(phys.length, 0);
 });
 
 test("updating a deadline marks it user-edited and limits updates to its owner", async (t) => {
@@ -214,7 +303,7 @@ test("updating a deadline marks it user-edited and limits updates to its owner",
           }]
         };
       }
-      if (sql.includes("SELECT id, active FROM courses")) return { rows: [{ id: "13", active: false }] };
+      if (sql.includes("AS active FROM courses")) return { rows: [{ id: "13", active: false }] };
       if (sql.includes("UPDATE deadlines")) {
         return {
           rows: [{

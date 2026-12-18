@@ -2,7 +2,9 @@
 //
 // View contract (public/sections/<id>/view.js):
 //   export async function render(root, ctx) { ... }   // may return a cleanup function
-//   ctx = { api, session, navigate }
+//   ctx = { api, session, navigate, subpath, setTitle }
+//   subpath: for sections with sub-pages (subpages: true), the rest of the path after the
+//   section's own path, e.g. "/log/12" on /workouts/log/12; "" on the section page itself.
 //   session.today.date is "today" in your time zone, computed by the server. Use it (and
 //   server-side dates) for anything date-based; never the browser's clock.
 import "./register-sw.js";
@@ -14,6 +16,14 @@ import { el } from "./ui.js";
 const MORE = { id: "more", title: "More", icon: "more", path: "/more", placement: "tab" };
 const tabs = [...sections.filter((s) => s.placement === "tab"), MORE];
 const routes = new Map([...sections, MORE].map((s) => [s.path, s]));
+
+// The section for a path, and the sub-path inside it ("" for the section page itself).
+function matchRoute(pathname) {
+  const exact = routes.get(pathname);
+  if (exact) return { section: exact, subpath: "" };
+  const parent = sections.find((s) => s.subpages && s.path !== "/" && pathname.startsWith(`${s.path}/`));
+  return parent ? { section: parent, subpath: pathname.slice(parent.path.length) } : null;
+}
 
 const view = document.getElementById("view");
 const nav = document.querySelector("[data-nav]");
@@ -48,25 +58,36 @@ function loadView(section) {
 }
 
 async function show(pathname) {
-  const section = routes.get(pathname);
-  if (!section) {
+  const match = matchRoute(pathname);
+  if (!match) {
     history.replaceState(null, "", "/");
     return show("/");
   }
+  const { section, subpath } = match;
   const token = ++renderToken;
   if (typeof cleanup === "function") cleanup();
   cleanup = null;
 
   document.title = section.id === "home" ? "Hub" : `${section.title} · Hub`;
   titleEl.textContent = section.id === "home" ? "Home" : section.title;
-  backButton.hidden = section.placement !== "more";
+  // Sub-pages go back to their section; More sections go back to More.
+  backButton.hidden = section.placement !== "more" && !subpath;
+  backButton.dataset.target = subpath ? section.path : "/more";
+  backButton.setAttribute("aria-label", subpath ? `Back to ${section.title}` : "Back to More");
   markActiveTab(section);
 
   try {
     const module = await loadView(section);
     if (token !== renderToken) return;
     view.replaceChildren();
-    const ctx = { api, session, navigate, moreSections: sections.filter((s) => s.placement === "more") };
+    const ctx = {
+      api,
+      session,
+      navigate,
+      subpath,
+      setTitle: (text) => { titleEl.textContent = text; },
+      moreSections: sections.filter((s) => s.placement === "more")
+    };
     const result = await module.render(view, ctx);
     if (token === renderToken) cleanup = result;
   } catch (error) {
@@ -79,9 +100,10 @@ async function show(pathname) {
 
 export function navigate(path, { replace = false } = {}) {
   const url = new URL(path, location.origin);
-  if (url.pathname === location.pathname && !replace) return;
-  if (replace) history.replaceState(null, "", url.pathname);
-  else history.pushState(null, "", url.pathname);
+  const target = url.pathname + url.search;
+  if (target === location.pathname + location.search && !replace) return;
+  if (replace) history.replaceState(null, "", target);
+  else history.pushState(null, "", target);
   window.scrollTo(0, 0);
   show(url.pathname);
   view.focus({ preventScroll: true });
@@ -94,13 +116,13 @@ document.addEventListener("click", (event) => {
   const link = event.target.closest("a[href]");
   if (!link || link.target || link.hasAttribute("download")) return;
   const url = new URL(link.href);
-  if (url.origin !== location.origin || !routes.has(url.pathname)) return;
+  if (url.origin !== location.origin || !matchRoute(url.pathname)) return;
   event.preventDefault();
-  navigate(url.pathname);
+  navigate(url.pathname + url.search);
 });
 
 window.addEventListener("popstate", () => show(location.pathname));
-backButton.addEventListener("click", () => navigate("/more"));
+backButton.addEventListener("click", () => navigate(backButton.dataset.target || "/more"));
 
 // The installed app can stay open overnight: when it comes back to the front, ask the
 // server what day it is in your time zone and redraw if the date rolled over.

@@ -20,12 +20,13 @@ function sectionPath(section) {
 
 // What the browser needs to draw the nav (served as /js/section-registry.js).
 function publicSections(sections = SECTIONS) {
-  return sections.map(({ id, title, icon, placement }) => ({
+  return sections.map(({ id, title, icon, placement, subpages }) => ({
     id,
     title,
     icon,
     placement,
-    path: sectionPath({ id })
+    path: sectionPath({ id }),
+    ...(subpages && { subpages: true })
   }));
 }
 

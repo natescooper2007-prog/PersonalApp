@@ -9,6 +9,9 @@ const { createUserStore } = require("./core/user-store");
 const { createAuth, publicUser } = require("./core/auth");
 const { SECTIONS, sectionPath, publicSections } = require("./core/sections");
 const time = require("./core/time");
+const { startBrightspaceScheduler } = require("./core/brightspace-sync");
+const { createEmailWebhookRouter } = require("./sections/school/email-webhook");
+const { createGarminService, startGarminScheduler } = require("./core/garmin-sync");
 
 const PUBLIC_DIR = path.join(__dirname, "public");
 
@@ -53,9 +56,13 @@ function createApp({
   sessionSecret,
   secureCookies,
   sections = SECTIONS,
+  emailWebhookSecret,
+  emailExtractor,
+  garminService,
   now
 } = {}) {
   const app = express();
+  const garmin = garminService || createGarminService({ database });
   const auth = createAuth({
     store,
     ...(sessionSecret !== undefined && { sessionSecret }),
@@ -92,6 +99,14 @@ function createApp({
 
   app.use(express.static(PUBLIC_DIR, { index: false }));
 
+  // Gmail Apps Script has no app session; this endpoint authenticates with its own secret.
+  app.use("/api/school/email", createEmailWebhookRouter({
+    database,
+    ...(emailWebhookSecret !== undefined && { webhookSecret: emailWebhookSecret }),
+    ...(emailExtractor && { emailExtractor }),
+    ...(now && { now })
+  }));
+
   // ---- Login state is only looked up past this point ----
   app.use(auth.loadUser);
 
@@ -122,14 +137,23 @@ function createApp({
 
   for (const section of sections) {
     if (section.createRouter) {
-      app.use(`/api/${section.id}`, section.createRouter({ database }));
+      app.use(`/api/${section.id}`, section.createRouter({
+        database,
+        ...(section.id === "workouts" && { garmin })
+      }));
     }
   }
 
   app.use("/api", (_req, res) => res.status(404).json({ error: "Not found." }));
 
   // The app shell: every section page is the same HTML; public/js/app.js picks the view.
-  const pagePaths = ["/more", ...sections.map(sectionPath)];
+  const pagePaths = [
+    "/more",
+    ...sections.map(sectionPath),
+    // Sections with sub-pages (e.g. /workouts/log/12) get the same shell; the view routes them.
+    ...sections.filter((section) => section.subpages && section.id !== "home")
+      .map((section) => `${sectionPath(section)}/*`)
+  ];
   app.get(pagePaths, auth.requireUserPage, (_req, res) => {
     res.set("Cache-Control", "no-cache");
     res.sendFile(path.join(PUBLIC_DIR, "index.html"));
@@ -150,10 +174,21 @@ function createApp({
 
 if (require.main === module) {
   const database = createDatabase();
-  const app = createApp({ database });
+  const garmin = createGarminService({ database });
+  const app = createApp({ database, garminService: garmin });
   const port = Number(process.env.PORT) || 3000;
   app.listen(port, () => {
     console.log(`Personal hub listening on http://localhost:${port}`);
+    if (process.env.BRIGHTSPACE_FEED_URL) {
+      startBrightspaceScheduler({ database });
+    } else {
+      console.info("Brightspace sync is disabled; BRIGHTSPACE_FEED_URL is unset.");
+    }
+    if (garmin.configured) {
+      startGarminScheduler({ service: garmin });
+    } else {
+      console.info("Garmin sync is disabled; GARMIN_API_KEY is unset.");
+    }
   });
 }
 
