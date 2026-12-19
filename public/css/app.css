@@ -1052,3 +1052,93 @@ input[type="date"], input[type="datetime-local"], input[type="time"] {
 .cleanup-item-copy { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; font-size: 0.9rem; }
 .cleanup-item-copy .muted { font-size: 0.82rem; }
 .cleanup-chip { justify-self: start; }
+
+/* ---------- Drag to reorder (public/js/drag-list.js) ---------- */
+
+[data-item-id].is-dragging { display: none; }
+
+.drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 50;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+  opacity: 0.94;
+  pointer-events: none;
+}
+
+.drag-placeholder {
+  border: 2px dashed var(--accent);
+  border-radius: 10px;
+  background: rgba(63, 182, 139, 0.08);
+  list-style: none;
+}
+
+body.drag-active, body.drag-active * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
+
+/* ---------- Home reminders ---------- */
+
+.home-reminders { display: grid; gap: 8px; margin-bottom: 8px; }
+.home-reminder-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.home-reminder-header .section-heading { margin-bottom: 0; }
+.home-reminder-add svg, .home-reminder-delete svg { width: 18px; height: 18px; }
+.home-reminder-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.home-reminder-status:empty { display: none; }
+.home-reminder-status p { margin: 0 4px; }
+.home-reminder-message { color: var(--accent); font-size: 0.92rem; }
+.home-reminder-body { display: grid; gap: 10px; }
+.home-reminder-empty { margin: 0 4px; font-size: 0.92rem; }
+
+.home-reminder-list { margin: 0; padding: 0; list-style: none; }
+.home-reminder-row { display: flex; align-items: center; gap: 4px; min-height: 56px; padding: 4px 4px 4px 16px; }
+.home-reminder-row + .home-reminder-row { border-top: 1px solid var(--border); }
+
+.home-reminder-label { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; min-height: 48px; cursor: pointer; }
+.home-reminder-label input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+.home-reminder-copy { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.home-reminder-upcoming-copy { flex: 1; padding: 6px 0; }
+.home-reminder-day { color: var(--accent); font-size: 0.8rem; font-weight: 700; }
+.home-reminder-meta { color: var(--text-muted); font-size: 0.82rem; }
+.home-reminder-row.is-overdue .home-reminder-title { color: var(--danger); font-weight: 650; }
+.home-reminder-row.is-overdue .home-reminder-meta { color: var(--danger); }
+
+.home-reminder-edit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--text-muted);
+}
+.home-reminder-edit svg { width: 20px; height: 20px; }
+.home-reminder-edit:hover, .home-reminder-edit:focus-visible { background: var(--surface-2); color: var(--text); }
+
+.home-reminder-upcoming summary {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  min-height: 44px;
+  padding: 0 4px;
+  color: var(--text-muted);
+  font-size: 0.92rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+.home-reminder-upcoming[open] summary { margin-bottom: 4px; }
+
+.home-reminder-form { display: grid; gap: 12px; }
+.home-reminder-field { display: grid; gap: 4px; min-width: 0; font-size: 0.85rem; font-weight: 650; }
+.home-reminder-when { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.home-reminder-confirm { display: grid; gap: 8px; }
+.home-reminder-confirm p { margin: 0; }

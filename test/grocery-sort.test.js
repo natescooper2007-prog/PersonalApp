@@ -6,7 +6,7 @@ const categoryOf = (name, memory) => categorize({ name }, memory).category;
 
 test("categories follow the order in SPEC.md", () => {
   assert.deepEqual(CATEGORIES.map((category) => category.id),
-    ["produce", "bakery", "pasta", "meat", "canned", "snacks", "dry", "frozen", "dairy", "frozen_pizza"]);
+    ["rotisserie_chicken", "produce", "bakery", "pasta", "meat", "canned", "snacks", "dry", "frozen", "dairy", "frozen_pizza"]);
 });
 
 test("only names ending in pizza count as frozen pizza", () => {
@@ -30,7 +30,9 @@ test("the keyword map puts phrases before single words", () => {
     "chicken broth": "canned", chips: "snacks", "orange juice": "snacks", "peanut butter": "dry", "black pepper": "dry",
     "olive oil": "dry", rice: "dry", "frozen peas": "frozen", "ice cream": "frozen", "sour cream": "dairy",
     butter: "dairy", "greek yogurt": "dairy", "cheddar cheese": "dairy", milk: "dairy", eggs: "dairy",
-    "coconut milk": "canned", "lime juice": "dry", "lemon juice": "dry", "jalapeño cheese": "dairy"
+    "coconut milk": "canned", "lime juice": "dry", "lemon juice": "dry", "jalapeño cheese": "dairy",
+    "cooked chicken": "rotisserie_chicken", "Rotisserie Chicken": "rotisserie_chicken", "shredded cooked chicken": "rotisserie_chicken",
+    "chicken breast": "meat", "chicken": "meat", "frozen cooked chicken": "frozen"
   };
   for (const [name, category] of Object.entries(expected)) assert.equal(categoryOf(name), category, name);
 });
@@ -74,4 +76,11 @@ test("lines split into quantity, unit and name", () => {
   assert.deepEqual(parseLine("2 x eggs"), { name: "eggs", quantity: "2", unit: null });
   assert.equal(parseLine("   "), null);
   assert.equal(parseLine("3"), null);
+});
+
+test("Rotisserie chicken is its own section, first, before Produce", () => {
+  const items = ["onions", "cooked chicken", "milk", "chicken thighs"].map((name, id) => ({ id, name, hubCategory: categorize({ name }).category }));
+  assert.deepEqual(sortItems(items).map((item) => item.name), ["cooked chicken", "onions", "chicken thighs", "milk"]);
+  assert.equal(CATEGORIES[0].label, "Rotisserie chicken");
+  assert.equal(CATEGORIES[1].id, "produce");
 });

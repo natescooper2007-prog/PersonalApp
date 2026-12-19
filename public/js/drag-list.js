@@ -1,25 +1,44 @@
-// Drag to reorder one list (pointer events: mouse, touch and pen). The row is
-// dragged by its handle; onMove(id, newIndex) is called on drop. Escape or a
-// cancelled pointer puts it back. Styles: .ck-ghost, .ck-placeholder (cooking.css).
-import { el } from "../../js/ui.js";
+// Drag to reorder rows (pointer events: mouse, touch and pen). Rows are
+// <li data-item-id>, dragged by their handle. By default a row stays in its own
+// list; targetLists(sourceList) can return other lists it may be dropped into
+// (Triathlon groups). onMove(id, newIndex, targetList, sourceList) runs on drop. Escape or a
+// cancelled pointer puts it back. Styles: .drag-ghost, .drag-placeholder (app.css).
+// Used by Cooking (Sometimes need) and Triathlon.
+import { el } from "./ui.js";
 
 const DRAG_START_PX = 4;
 const EDGE_PX = 70;
 
-export function sortableList({ isBusy = () => false, onMove }) {
+// onIdle() runs after every drag ends, so a view can do a redraw it held back
+// while the drag was in progress (redrawing mid-drag would remove the rows).
+export function sortableList({ isBusy = () => false, onMove, onIdle = () => {}, targetLists = (list) => [list] }) {
   let drag = null;
 
   function rows(list) {
     return [...list.children].filter((node) => node.dataset.itemId && !node.classList.contains("is-dragging"));
   }
 
+  // The list under the pointer, or the nearest one above or below it (the gaps
+  // between groups hold headings and add boxes).
+  function listAt(y) {
+    let best = drag.list;
+    let bestDistance = Infinity;
+    for (const list of drag.lists) {
+      const rect = list.getBoundingClientRect();
+      const distance = y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0;
+      if (distance < bestDistance) { best = list; bestDistance = distance; }
+    }
+    return best;
+  }
+
   function place(y) {
-    const before = rows(drag.list).find((node) => {
+    drag.target = drag.lists.length > 1 ? listAt(y) : drag.list;
+    const before = rows(drag.target).find((node) => {
       const rect = node.getBoundingClientRect();
       return y < rect.top + rect.height / 2;
     });
     if (before) before.before(drag.placeholder);
-    else drag.list.append(drag.placeholder);
+    else drag.target.append(drag.placeholder);
   }
 
   function scroll() {
@@ -42,15 +61,15 @@ export function sortableList({ isBusy = () => false, onMove }) {
       drag.started = true;
       const rect = drag.row.getBoundingClientRect();
       drag.ghost = drag.row.cloneNode(true);
-      drag.ghost.classList.add("ck-ghost", "ck-ghost-row");
+      drag.ghost.classList.add("drag-ghost");
       drag.ghost.setAttribute("aria-hidden", "true");
       drag.ghost.style.width = `${rect.width}px`;
       document.body.append(drag.ghost);
-      drag.placeholder = el("li", { class: "ck-placeholder ck-row-placeholder", "aria-hidden": "true" });
+      drag.placeholder = el("li", { class: "drag-placeholder", "aria-hidden": "true" });
       drag.placeholder.style.height = `${rect.height}px`;
       drag.row.after(drag.placeholder);
       drag.row.classList.add("is-dragging");
-      document.body.classList.add("ck-dragging");
+      document.body.classList.add("drag-active");
       drag.frame = requestAnimationFrame(scroll);
     }
     event.preventDefault();
@@ -64,16 +83,18 @@ export function sortableList({ isBusy = () => false, onMove }) {
     drag = null;
     cancelAnimationFrame(current.frame);
     current.handle.releasePointerCapture?.(current.pointerId);
-    document.body.classList.remove("ck-dragging");
+    document.body.classList.remove("drag-active");
     if (!current.started) return;
     current.ghost.remove();
-    const index = [...current.list.children]
+    const target = current.target || current.list;
+    const index = [...target.children]
       .filter((node) => node === current.placeholder || (node.dataset.itemId && !node.classList.contains("is-dragging")))
       .indexOf(current.placeholder);
     current.placeholder.remove();
     current.row.classList.remove("is-dragging");
-    if (cancelled || index < 0 || index === current.fromIndex) return;
-    onMove(current.id, index);
+    const moved = target !== current.list || index !== current.fromIndex;
+    if (!cancelled && index >= 0 && moved) onMove(current.id, index, target, current.list);
+    onIdle();
   }
 
   const onUp = (event) => end(event);
@@ -85,6 +106,7 @@ export function sortableList({ isBusy = () => false, onMove }) {
   document.addEventListener("keydown", onKey);
 
   return {
+    isDragging: () => Boolean(drag?.started),
     // Call from the handle's pointerdown.
     start(event, row) {
       if (isBusy() || event.button > 0) return;
@@ -96,6 +118,8 @@ export function sortableList({ isBusy = () => false, onMove }) {
         id: row.dataset.itemId,
         row,
         list,
+        lists: targetLists(list),
+        target: list,
         handle,
         pointerId: event.pointerId,
         startX: event.clientX,

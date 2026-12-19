@@ -1,4 +1,5 @@
 import { el, emptyState, formatLocalDate } from "../../js/ui.js";
+import { remindersSection } from "./reminders.js";
 
 function checklistItem({ id, title, checked, onToggle, onDelete, onMove, canMoveUp, canMoveDown }) {
   return el("li", { class: "checklist-row" },
@@ -76,6 +77,8 @@ function deadlineDateTime(value) {
 
 export async function render(root, { session, api }) {
   let data;
+  const reminders = remindersSection({ api });
+  const remindersLoaded = reminders.load();
   try {
     data = await api.get("/api/home");
   } catch (error) {
@@ -200,7 +203,7 @@ export async function render(root, { session, api }) {
   }
 
   renderLists();
-  await renderSchoolDeadlines();
+  await Promise.all([renderSchoolDeadlines(), remindersLoaded]);
   root.append(
     el("p", { class: "section-heading" }, formatLocalDate(session.today.date)),
     el("h2", { class: "section-heading" }, "Every day"),
@@ -214,10 +217,12 @@ export async function render(root, { session, api }) {
         renderLists();
       }
     }),
+    reminders.node,
     el("h2", { class: "section-heading" }, "Things I want to get done"),
     todoCard,
     el("h2", { class: "section-heading" }, "School"),
     el("p", { class: "muted home-school-caption" }, "Next 2 weeks"),
     schoolCard
   );
+  return () => reminders.dispose();
 }

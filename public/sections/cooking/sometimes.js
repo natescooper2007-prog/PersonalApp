@@ -6,7 +6,7 @@ import { el } from "../../js/ui.js";
 import { icon } from "../../js/icons.js";
 import { copyButton, manualCopyPanel } from "./copy.js";
 import { sometimesText } from "./text-format.js";
-import { sortableList } from "./drag-list.js";
+import { sortableList } from "../../js/drag-list.js";
 
 function setChildren(node, ...children) {
   node.replaceChildren(...children.flat().filter((child) => child !== null && child !== undefined && child !== false));
@@ -33,8 +33,10 @@ export function createSometimes({ api, getGroceryKeys, onGroceryChange }) {
   const listSlot = el("div", { class: "ck-sometimes-body" });
   const status = el("p", { class: "ck-status", role: "status" });
 
+  let redrawAfterDrag = false;
   const sorter = sortableList({
     isBusy: () => state.busy,
+    onIdle: () => { if (redrawAfterDrag) { redrawAfterDrag = false; draw(); } },
     onMove: (id, index) => move(id, index)
   });
 
@@ -242,6 +244,7 @@ export function createSometimes({ api, getGroceryKeys, onGroceryChange }) {
 
   function draw() {
     if (disposed) return;
+    if (sorter.isDragging()) { redrawAfterDrag = true; return; }
     const focusId = state.focusHandleId;
     if (state.loadError) {
       setChildren(listSlot, el("p", { class: "ck-status is-error" }, state.loadError.message));

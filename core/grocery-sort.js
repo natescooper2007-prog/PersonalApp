@@ -3,6 +3,7 @@
 // Pure functions; remembered corrections and the Claude fallback live elsewhere.
 
 const CATEGORIES = [
+  { id: "rotisserie_chicken", label: "Rotisserie chicken" },
   { id: "produce", label: "Produce" },
   { id: "bakery", label: "Cereal and bakery" },
   { id: "pasta", label: "Pasta" },
@@ -37,6 +38,9 @@ const SITE_FALLBACK = {
 // ("peanut butter" before "butter", "frozen peas" before "peas").
 const KEYWORD_RULES = [
   ["frozen", ["frozen", "ice cream", "popsicle", "popsicles", "frozen fries", "french fries", "tater tots", "frozen vegetables", "ice"]],
+  // Cooked chicken means a store rotisserie chicken (its own section, first in the list).
+  ["rotisserie_chicken", ["rotisserie chicken", "rotisserie", "cooked chicken", "shredded chicken", "precooked chicken",
+    "pre-cooked chicken", "roast chicken", "roasted chicken"]],
   ["canned", ["canned", "tomato paste", "tomato sauce", "diced tomatoes", "crushed tomatoes", "whole tomatoes", "stewed tomatoes",
     "coconut milk", "chicken broth", "beef broth", "vegetable broth", "chicken stock", "beef stock", "vegetable stock", "broth", "stock",
     "black beans", "kidney beans", "pinto beans", "cannellini beans", "refried beans", "baked beans", "chickpeas", "garbanzo beans",

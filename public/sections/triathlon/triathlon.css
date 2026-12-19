@@ -1,0 +1,141 @@
+/* Triathlon checklists. Prefix tri-. */
+
+.tri-page { display: grid; gap: 14px; }
+
+.tri-tab { flex-direction: column; gap: 1px; min-height: 52px; padding: 4px 2px; line-height: 1.15; }
+.tri-tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 0.8rem; }
+.tri-tab-count { font-size: 0.85rem; font-weight: 750; }
+
+.tri-header { display: grid; gap: 10px; }
+.tri-header-actions { justify-content: flex-end; }
+.tri-editing-title { margin: 0 4px; font-size: 1.05rem; }
+
+.tri-progress { display: grid; gap: 6px; }
+.tri-progress-text { margin: 0 4px; font-weight: 650; }
+.tri-bar { height: 8px; overflow: hidden; border-radius: 999px; background: var(--surface-2); }
+.tri-bar-fill { height: 100%; border-radius: 999px; background: var(--accent); transition: width 0.2s ease; }
+
+.tri-button-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.tri-button-row .button svg { width: 18px; height: 18px; }
+
+.tri-status { margin: 0 4px; color: var(--accent); font-size: 0.9rem; }
+.tri-status:empty { display: none; }
+.tri-status.is-error { color: var(--danger); }
+
+.tri-confirm { display: grid; gap: 10px; }
+.tri-confirm p { margin: 0; overflow-wrap: anywhere; }
+.tri-problem { display: grid; gap: 10px; justify-items: start; }
+.tri-problem p { margin: 0; }
+
+.tri-section { display: grid; gap: 6px; }
+
+.tri-group-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 4px 0;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.tri-group-count { letter-spacing: 0; font-variant-numeric: tabular-nums; }
+
+.tri-list { margin: 0; padding: 0; list-style: none; }
+.tri-row + .tri-row, .tri-edit-row + .tri-edit-row { border-top: 1px solid var(--border); }
+
+.tri-check-label {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 52px;
+  padding: 10px 16px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.tri-check-label input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
+.tri-row.is-checked .tri-check-label span { color: var(--text-muted); text-decoration: line-through; }
+
+/* ---------- Edit list ---------- */
+
+.tri-edit-line { display: flex; align-items: center; min-height: 48px; }
+
+.tri-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--text-muted);
+}
+
+.tri-icon-button svg { width: 20px; height: 20px; }
+.tri-icon-button:hover, .tri-icon-button:focus-visible { background: var(--surface-2); color: var(--text); }
+.tri-trash:hover, .tri-trash:focus-visible { color: var(--danger); }
+.tri-handle { cursor: grab; touch-action: none; }
+
+.tri-edit-title {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 11px 4px;
+  border: 0;
+  background: none;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.tri-edit-panel { display: grid; gap: 8px; padding: 2px 12px 12px 44px; }
+.tri-field { display: grid; gap: 4px; font-size: 0.85rem; font-weight: 650; }
+.tri-edit-row .tri-confirm { margin: 6px; }
+.tri-empty { padding: 14px 16px; font-size: 0.9rem; }
+
+.tri-group-edit { display: grid; gap: 6px; }
+.tri-group-line { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+
+.tri-group-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.tri-group-name span { overflow-wrap: anywhere; }
+.tri-group-name svg { flex: none; width: 16px; height: 16px; }
+.tri-group-name:hover, .tri-group-name:focus-visible { color: var(--text); }
+.tri-group-edit .tri-edit-panel { padding: 0 0 6px; }
+
+.tri-add-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.tri-add-form .button svg { width: 18px; height: 18px; }
+
+.tri-edit-footer, .tri-footer { display: grid; gap: 10px; margin-top: 10px; padding-top: 16px; border-top: 1px solid var(--border); }
+.tri-edit-footer .tri-group-heading { margin-top: 0; }
+.tri-restore svg, .tri-reset-all svg, .tri-reset svg { width: 18px; height: 18px; }
+.tri-footnote { margin: -4px 4px 0; font-size: 0.85rem; }
+
+/* Dragging into an empty group: the placeholder replaces the "no items" line. */
+.tri-edit-list:has(.drag-placeholder) .tri-empty { display: none; }

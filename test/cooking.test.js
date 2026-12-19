@@ -124,6 +124,8 @@ test("moving an item is remembered, beats the keyword map, and pizza can't move"
   assert.equal(pizza.status, 400);
   assert.match(pizza.body.error, /Frozen pizza/);
   assert.equal((await call("PUT", "/grocery/category", { name: "Tofu", category: "aisle 9" })).status, 400);
+  // The Rotisserie chicken section (migration 015) can hold a correction too.
+  assert.equal((await call("PUT", "/grocery/category", { name: "Chicken", category: "rotisserie_chicken" })).status, 200);
 });
 
 test("Claude sorts unknown names once, never overrides a correction, and can't invent pizza", async (t) => {

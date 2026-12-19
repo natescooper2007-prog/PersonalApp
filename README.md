@@ -359,7 +359,7 @@ The key is used only on the server; it is never logged or sent to the browser.
 
 **Grocery list.** Type or paste items, one per line ("2 onions", "500 g ground beef");
 the hub splits each line into amount and name, and the site combines duplicates. The
-list sorts itself: Produce, Cereal and bakery, Pasta, Meat, Canned goods, Snacks and
+list sorts itself: Rotisserie chicken (cooked chicken goes here too), Produce, Cereal and bakery, Pasta, Meat, Canned goods, Snacks and
 drinks, Dry goods and spices, Frozen, Dairy (sour cream, butter, other dairy, yogurt,
 cheese, milk), then Frozen pizza last. Anything whose name ends in "pizza" is frozen
 pizza ("pizza sauce" and "pizza dough" are not). A keyword map sorts most items; names it
@@ -384,6 +384,30 @@ website. On a phone, tabs show one column at a time; drag a card by its handle (
 reorder it, or onto a tab to move it to the top of that column. From 720px wide all three
 columns show side by side. The **…** menu moves cards without dragging. Add a card by
 title, link or note, or pick a recipe from your website.
+
+### Triathlon checklists
+
+More → Triathlon has four checklists: Swim, Run, Bike and Race day. The first time you
+open it they are filled with the items from SPEC.md (migration `013_triathlon.sql`).
+Ticks stay until you reset. **Reset** unchecks the list you're on and **Reset all lists**
+unchecks all four; both ask first, and neither removes anything. **Edit list** lets you
+add, rename, reorder (drag the handle, use the arrow keys on it, or Move up/down) and
+delete items, move an item to another group (drag it into that group, or pick the group
+in the item's edit panel), and add, rename, reorder or delete groups
+(deleting a group deletes its items, after a confirm that says how many). **Restore
+default items** adds back defaults you deleted, at the end of their group, without
+removing anything.
+
+### Home reminders
+
+Home has a **Reminders** section right under Every day (migration `014_reminders.sql`).
+**+ Reminder** takes what to do, a date (today or later; tomorrow by default), an optional
+time, and a repeat: doesn't repeat, daily, weekly, monthly or yearly.
+Reminders due today or earlier show in the list (overdue ones in red); later ones sit under
+**Upcoming**. Ticking a one-off reminder finishes it; ticking a repeating one moves it to
+its next date (monthly reminders on the 31st land on the last day of shorter months).
+**Undo** shows for a few seconds after a tick. Tap a reminder to edit or delete it. There
+are no notifications yet; dates use your time zone like everything else.
 
 ### 5. Apply migrations
 

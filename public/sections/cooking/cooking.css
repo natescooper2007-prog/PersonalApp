@@ -366,7 +366,6 @@ body.ck-dragging, body.ck-dragging * { cursor: grabbing !important; user-select:
 .ck-sometimes-hint { margin: -6px 4px 0; font-size: 0.88rem; }
 .ck-some-list { margin: 0; padding: 0; list-style: none; }
 .ck-some-item + .ck-some-item { border-top: 1px solid var(--border); }
-.ck-some-item.is-dragging { display: none; }
 .ck-some-item .ck-item-text { padding-left: 0; }
 
 .ck-on-list { align-self: center; border-color: var(--accent); color: var(--accent); }
@@ -379,12 +378,3 @@ body.ck-dragging, body.ck-dragging * { cursor: grabbing !important; user-select:
 .ck-some-edit { display: grid; gap: 8px; padding: 0 12px 12px 44px; }
 .ck-some-confirm { display: grid; gap: 8px; padding: 12px; }
 .ck-some-confirm p { margin: 0; overflow-wrap: anywhere; }
-
-.ck-ghost-row {
-  padding: 0;
-  border: 1px solid var(--accent);
-  border-radius: 12px;
-  background: var(--surface);
-}
-
-.ck-row-placeholder { border-radius: 10px; }

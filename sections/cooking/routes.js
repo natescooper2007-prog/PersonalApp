@@ -113,7 +113,7 @@ function createRouter({
 } = {}) {
   const router = express.Router();
 
-  // The whole list, sorted into the ten categories. Names neither the keyword
+  // The whole list, sorted into the eleven categories. Names neither the keyword
   // map nor memory knows go to Claude in one batch and are remembered.
   async function sortedList(db, req) {
     const userId = req.user.id;

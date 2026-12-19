@@ -108,16 +108,17 @@ Every school deadline lands in one list, from five sources:
 - One list = items from the website + items I add manually in the app. Merge duplicates (“2 onions” + “onion”).
 - Shown as an editable note that **sorts itself automatically** into this order:
 
-1. Produce
-2. Cereal and bakery (bread, wraps)
-3. Pasta
-4. Meat
-5. Canned goods
-6. Snacks and drinks
-7. Dry goods: pantry stockers and spices
-8. Frozen (everything except pizza)
-9. Dairy, in this order: sour cream, butter, any other dairy, yogurt, cheese, milk
-10. Frozen pizza (always last)
+1. Rotisserie chicken (cooked chicken counts as a rotisserie chicken)
+2. Produce
+3. Cereal and bakery (bread, wraps)
+4. Pasta
+5. Meat
+6. Canned goods
+7. Snacks and drinks
+8. Dry goods: pantry stockers and spices
+9. Frozen (everything except pizza)
+10. Dairy, in this order: sour cream, butter, any other dairy, yogurt, cheese, milk
+11. Frozen pizza (always last)
 
 - Any item called “pizza” counts as frozen pizza.
 - Categorize with a keyword map first and the Claude API for anything unknown. When I move an item to another category, remember it for next time.
@@ -266,6 +267,8 @@ A personal tracker for the dragons I own and the ones I’m breeding.
 **Browse available now**
 
 - Dragons I don’t own that can be bred right now (permanent, plus the current event’s), with their combos and an “add to breeding list” button.
+
+
 
 ## Steps for Claude Code
 
