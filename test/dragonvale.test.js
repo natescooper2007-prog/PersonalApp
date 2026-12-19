@@ -395,6 +395,31 @@ test("got it: moves to owned when leaving the page, and undo puts it back", asyn
   assert.equal((await call("POST", `/breeding/${moved.Lava.id}/undo`)).status, 404);
 });
 
+test("two parents: the child the wiki names comes first, else everything they can breed now", async (t) => {
+  const { call } = await imported(t);
+  const pair = await call("GET", "/children?a=poison&b=Lava");
+  assert.equal(pair.status, 200, JSON.stringify(pair.body));
+  assert.deepEqual(names(pair.body.parents), ["Poison", "Lava"]);
+  assert.deepEqual(names(pair.body.exact), ["Magma"]);
+  // Primaries come from a parent with the element; "Rift" is where it's bred, not a parent's element.
+  assert.deepEqual(names(pair.body.possible), ["Plant", "Fire", "Earth", "Poison", "Lava", "Riftling", "Riftwing"]);
+  assert.equal(pair.body.possibleTotal, 7);
+
+  const fireCold = await call("GET", "/children?a=Fire&b=Cold");
+  assert.deepEqual(fireCold.body.exact, []);
+  // Frostbite is an event dragon: not offered with no event set.
+  assert.deepEqual(names(fireCold.body.possible), ["Fire", "Cold", "Riftwing"]);
+  await call("PUT", "/event", { name: "Test Fest" });
+  const withEvent = await call("GET", "/children?a=Fire&b=Cold");
+  // Event dragons first; Ghosty is in the event but not breedable.
+  assert.deepEqual(names(withEvent.body.possible), ["Frostbite", "Fire", "Cold", "Riftwing"]);
+
+  await call("POST", "/breeding", { dragonId: pair.body.exact[0].id, parentA: "Poison", parentB: "Lava" });
+  assert.equal((await call("GET", "/children?a=Lava&b=Poison")).body.exact[0].onList, true);
+  assert.equal((await call("GET", "/children?a=Poison&b=Nobody")).status, 404);
+  assert.equal((await call("GET", "/children?a=Poison")).status, 400);
+});
+
 test("rift breeding groups by alignment, with no-alignment dragons in their own last group", async (t) => {
   const { call } = await imported(t);
   const { groups } = (await call("GET", "/rift")).body;

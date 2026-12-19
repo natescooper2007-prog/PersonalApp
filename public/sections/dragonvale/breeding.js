@@ -4,7 +4,7 @@
 // "Moved to My dragons" card offers Undo for a day.
 import { el } from "../../js/ui.js";
 import { icon } from "../../js/icons.js";
-import { API, BASE, createToast, dragonNameInput, errorBox, loading, ownedChip, setChildren } from "./common.js";
+import { API, BASE, availabilityTag, createToast, dragonNameInput, errorBox, loading, ownedChip, segmented, setChildren } from "./common.js";
 
 const COMMIT_URL = `${API}/breeding/commit`;
 
@@ -12,7 +12,12 @@ export async function render(root, { api, setTitle, setBack }) {
   setTitle("Breeding");
   setBack(BASE, "Back to DragonVale");
   const toast = createToast();
-  const state = { data: null, busy: false, editing: null, confirming: null, error: null, ticked: false };
+  // addMode: "dragon" (type the dragon you want) or "parents" (type two parents,
+  // pick what they make). pair: the typed parents and the /children answer.
+  const state = {
+    data: null, busy: false, editing: null, confirming: null, error: null, ticked: false,
+    addMode: "dragon", pair: { a: "", b: "", result: null, selected: null, error: null }
+  };
   const page = el("div", { class: "dv-page dv-breeding" }, loading());
   root.append(page, toast.node);
   let disposed = false;
@@ -85,11 +90,133 @@ export async function render(root, { api, setTitle, setBack }) {
     tickNote.textContent = count ? `${count} ticked: ${count === 1 ? "it moves" : "they move"} to My dragons when you leave this page.` : "";
   }
 
+  function addCard() {
+    const modes = segmented({
+      options: [["dragon", "By dragon"], ["parents", "By parents"]],
+      value: state.addMode,
+      label: "Add by",
+      onChange: (mode) => { state.addMode = mode; draw(); }
+    });
+    return el("div", { class: "card dv-add-combo" }, modes, state.addMode === "parents" ? parentsForm() : addForm());
+  }
+
+  // Two parents -> the child the wiki names for them (picked for you), or
+  // anything else they can breed now.
+  function parentsForm() {
+    const a = dragonNameInput(api, { label: "First parent", placeholder: "First parent", name: "parentA" });
+    const b = dragonNameInput(api, { label: "Second parent", placeholder: "Second parent", name: "parentB" });
+    a.input.value = state.pair.a;
+    b.input.value = state.pair.b;
+    a.input.id = "dv-pair-a";
+    const remember = () => { state.pair.a = a.input.value; state.pair.b = b.input.value; };
+    a.input.addEventListener("input", remember);
+    b.input.addEventListener("input", remember);
+    const form = el("form", { class: "dv-parent-form" },
+      el("label", { class: "dv-field-label", for: "dv-pair-a" }, "Breed these two"),
+      el("div", { class: "dv-parent-inputs" }, a.node, el("span", { class: "dv-plus", "aria-hidden": "true" }, "+"), b.node),
+      el("button", { type: "submit", class: "button button-secondary", disabled: state.busy }, icon("search"), "See what they make"));
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      remember();
+      const [first, second] = [state.pair.a.trim(), state.pair.b.trim()];
+      if (!first) { a.input.focus(); return; }
+      if (!second) { b.input.focus(); return; }
+      findChildren(first, second);
+    });
+    return el("div", { class: "dv-pair-mode" }, form, pairResults());
+  }
+
+  async function findChildren(first, second) {
+    if (state.busy) return;
+    state.busy = true;
+    state.pair.error = null;
+    draw();
+    try {
+      const result = await api.get(`${API}/children?a=${encodeURIComponent(first)}&b=${encodeURIComponent(second)}`);
+      // The wiki's named child comes first and is picked for you.
+      const pick = result.exact.find((entry) => !entry.onList);
+      state.pair = { ...state.pair, result, selected: pick?.id || null };
+    } catch (error) {
+      state.pair = { ...state.pair, result: null, selected: null, error };
+    } finally {
+      state.busy = false;
+      if (!disposed) draw();
+    }
+  }
+
+  function childOption(entry) {
+    const radio = el("input", {
+      type: "radio",
+      name: "dv-child",
+      class: "dv-child-radio",
+      value: entry.id,
+      checked: state.pair.selected === entry.id,
+      disabled: entry.onList
+    });
+    radio.addEventListener("change", () => { state.pair.selected = entry.id; drawAddChild(); });
+    return el("li", {},
+      el("label", { class: `dv-child${entry.onList ? " is-on-list" : ""}` },
+        radio,
+        el("span", { class: "dv-child-copy" },
+          el("span", { class: "dv-child-name" }, entry.name),
+          el("span", { class: "dv-combo-tags" },
+            availabilityTag(entry.availability, { short: true }),
+            entry.owned ? ownedChip() : null,
+            entry.onList ? el("span", { class: "dv-tag" }, "On your list") : null))));
+  }
+
+  let drawAddChild = () => {};
+  function pairResults() {
+    const { result, error } = state.pair;
+    if (error) return errorBox(error);
+    if (!result) return el("p", { class: "muted dv-hint" }, "If the wiki names these two as the parents of a dragon, it's picked for you. Otherwise you get everything they can breed right now.");
+    const [first, second] = result.parents;
+    const all = [...result.exact, ...result.possible];
+    const chosen = () => all.find((entry) => entry.id === state.pair.selected) || null;
+    const options = (entries) => el("ul", { class: "dv-child-list", role: "radiogroup", "aria-label": "Dragon to add" }, entries.map(childOption));
+    const add = () => run(async () => {
+      const added = await api.post(`${API}/breeding`, { dragonId: chosen().id, parentA: first.name, parentB: second.name });
+      state.pair = { a: "", b: "", result: null, selected: null, error: null };
+      return added;
+    }, (added) => `Added ${added.added}${added.kind === "event" ? ` under ${added.eventName}` : ""}.`);
+    const addChild = el("button", { type: "button", class: "button button-primary dv-add-child", onclick: add });
+    drawAddChild = () => {
+      const pick = chosen();
+      addChild.disabled = state.busy || !pick;
+      setChildren(addChild, icon("plus"), pick ? `Add ${pick.name}` : "Pick a dragon to add");
+    };
+    drawAddChild();
+    return el("div", { class: "dv-pair-results", "aria-live": "polite" },
+      el("p", { class: "dv-pair-title" }, `${first.name} + ${second.name}`),
+      result.exactNotNow.length
+        ? el("p", { class: "muted dv-hint" }, `${result.exactNotNow.map((entry) => entry.name).join(", ")} ${result.exactNotNow.length === 1 ? "needs" : "need"} these parents but can't be bred right now.`)
+        : null,
+      result.exact.length
+        ? el("section", { class: "dv-child-group", "aria-label": "Needs these parents" },
+          el("h3", { class: "dv-suggestion-label" }, result.exact.length === 1 ? "Needs exactly these parents" : "Need exactly these parents"),
+          options(result.exact))
+        : null,
+      result.possible.length
+        ? (result.exact.length
+          ? el("details", { class: "dv-child-more" },
+            el("summary", {}, `Other dragons they can make now (${result.possibleTotal})`),
+            options(result.possible))
+          : el("section", { class: "dv-child-group", "aria-label": "Can make now" },
+            el("h3", { class: "dv-suggestion-label" }, `They can make now (${result.possibleTotal})`),
+            options(result.possible)))
+        : null,
+      result.possibleTotal > result.possible.length
+        ? el("p", { class: "muted dv-hint" }, `Showing the first ${result.possible.length}.`)
+        : null,
+      !all.length ? el("p", { class: "muted dv-hint" }, "Nothing these two can breed is available right now.") : null,
+      all.length ? addChild : null);
+  }
+
   function addForm() {
     const dragon = dragonNameInput(api, { label: "Dragon to breed", placeholder: "Dragon you want", name: "dragon" });
     const a = dragonNameInput(api, { label: "First parent (optional)", placeholder: "First parent", name: "parentA" });
     const b = dragonNameInput(api, { label: "Second parent (optional)", placeholder: "Second parent", name: "parentB" });
-    const form = el("form", { class: "card dv-add-combo" },
+    const form = el("form", { class: "dv-parent-form" },
       el("label", { class: "dv-field-label", for: "dv-add-dragon" }, "Add a dragon"),
       dragon.node,
       el("details", { class: "dv-own-parents" }, el("summary", {}, "Type both parents yourself (optional)"),
@@ -172,7 +299,7 @@ export async function render(root, { api, setTitle, setBack }) {
             el("span", {}, entry.dragon.name),
             el("button", { type: "button", class: "button button-secondary", disabled: state.busy, onclick: () => run(() => api.post(`${API}/breeding/${entry.id}/undo`), `${entry.dragon.name} is back on your list.`) }, icon("restore"), "Undo")))))
         : null,
-      addForm(),
+      addCard(),
       tickNote,
       event
         ? group(`Event: ${event.name}`, eventCombos, "Nothing for this event yet. Limited dragons you add now are filed here.")

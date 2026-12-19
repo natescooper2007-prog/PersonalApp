@@ -465,14 +465,15 @@ function createRouter({
     }
   });
 
-  // ---- "Sometimes need": stored here only, kept until deleted ----
+  // ---- "Sometimes need" and "Costco": stored here only, kept until deleted ----
+  // Both lists work the same way and share reminder_items (told apart by list).
 
   // Alphabetical while every position is NULL; your own order once you reorder.
-  async function sometimesJson(db, userId) {
+  async function listItemsJson(db, userId, list) {
     const { rows } = await db.query(
-      `SELECT id, name, name_key, position FROM reminder_items WHERE user_id = $1
+      `SELECT id, name, name_key, position FROM reminder_items WHERE user_id = $1 AND list = $2
        ORDER BY position NULLS LAST, lower(name), id`,
-      [userId]
+      [userId, list]
     );
     return {
       items: rows.map((row) => ({ id: String(row.id), name: row.name, key: row.name_key })),
@@ -480,7 +481,7 @@ function createRouter({
     };
   }
 
-  function sometimesName(value) {
+  function itemName(value) {
     const name = typeof value === "string" ? value.replace(/^[-*•\s]+/, "").replace(/\s+/g, " ").trim() : "";
     if (!name) throw httpError(400, "Name is required.");
     if (name.length > 120) throw httpError(400, "Names must be 120 characters or fewer.");
@@ -488,158 +489,166 @@ function createRouter({
     return name;
   }
 
-  async function findSometimes(db, userId, rawId) {
-    const id = idParam(rawId);
-    if (!id) throw httpError(400, "Item ID is invalid.");
-    const { rows } = await db.query(
-      `SELECT id, name, name_key FROM reminder_items WHERE id = $1 AND user_id = $2`,
-      [id, userId]
-    );
-    if (!rows.length) throw httpError(404, "That item is no longer on your Sometimes list.");
-    return rows[0];
+  function keptList(path, list, label) {
+    async function findItem(db, userId, rawId) {
+      const id = idParam(rawId);
+      if (!id) throw httpError(400, "Item ID is invalid.");
+      const { rows } = await db.query(
+        `SELECT id, name, name_key FROM reminder_items WHERE id = $1 AND user_id = $2 AND list = $3`,
+        [id, userId, list]
+      );
+      if (!rows.length) throw httpError(404, `That item is no longer on your ${label}.`);
+      return rows[0];
+    }
+
+    router.get(path, async (req, res, next) => {
+      try {
+        res.json(await listItemsJson(requireDatabase(database), req.user.id, list));
+      } catch (error) {
+        next(error);
+      }
+    });
+
+    // One name per line; names already on the list are skipped.
+    router.post(path, async (req, res, next) => {
+      try {
+        const db = requireDatabase(database);
+        if (typeof req.body?.text !== "string") throw httpError(400, "Type at least one item.");
+        const names = req.body.text.split(/\r?\n/)
+          .map((line) => line.replace(/^[-*•\s]+/, "").replace(/\s+/g, " ").trim())
+          .filter(Boolean);
+        if (!names.length) throw httpError(400, "Type at least one item.");
+        if (names.length > MAX_LINES) throw httpError(400, `Add up to ${MAX_LINES} items at a time.`);
+        const valid = names.map(itemName);
+        const result = await withTransaction(db, async (client) => {
+          const existing = await client.query(
+            `SELECT name_key, position FROM reminder_items WHERE user_id = $1 AND list = $2`,
+            [req.user.id, list]
+          );
+          const keys = new Set(existing.rows.map((row) => row.name_key));
+          const custom = existing.rows.some((row) => row.position !== null);
+          let next = existing.rows.reduce((max, row) => Math.max(max, row.position ?? -1), -1) + 1;
+          let added = 0;
+          let skipped = 0;
+          for (const name of valid) {
+            const key = nameKey(name);
+            if (keys.has(key)) { skipped += 1; continue; }
+            if (keys.size >= MAX_SOMETIMES) throw httpError(400, `The ${label} can hold up to ${MAX_SOMETIMES} items.`);
+            keys.add(key);
+            // In your own order, new items go to the bottom; alphabetical lists stay NULL.
+            await client.query(
+              `INSERT INTO reminder_items (user_id, list, name, name_key, position) VALUES ($1, $2, $3, $4, $5)`,
+              [req.user.id, list, name, key, custom ? next++ : null]
+            );
+            added += 1;
+          }
+          return { added, skipped };
+        });
+        res.status(201).json({ ...result, ...(await listItemsJson(db, req.user.id, list)) });
+      } catch (error) {
+        next(error);
+      }
+    });
+
+    router.patch(`${path}/:id`, async (req, res, next) => {
+      try {
+        const db = requireDatabase(database);
+        const item = await findItem(db, req.user.id, req.params.id);
+        const name = itemName(req.body?.name);
+        const key = nameKey(name);
+        const clash = await db.query(
+          `SELECT 1 FROM reminder_items WHERE user_id = $1 AND list = $2 AND name_key = $3 AND id <> $4`,
+          [req.user.id, list, key, item.id]
+        );
+        if (clash.rows.length) throw httpError(409, `${name} is already on your ${label}.`);
+        await db.query(
+          `UPDATE reminder_items SET name = $3, name_key = $4, updated_at = NOW() WHERE id = $1 AND user_id = $2`,
+          [item.id, req.user.id, name, key]
+        );
+        res.json(await listItemsJson(db, req.user.id, list));
+      } catch (error) {
+        next(error);
+      }
+    });
+
+    router.delete(`${path}/:id`, async (req, res, next) => {
+      try {
+        const db = requireDatabase(database);
+        const item = await findItem(db, req.user.id, req.params.id);
+        await db.query(`DELETE FROM reminder_items WHERE id = $1 AND user_id = $2`, [item.id, req.user.id]);
+        res.json(await listItemsJson(db, req.user.id, list));
+      } catch (error) {
+        next(error);
+      }
+    });
+
+    // Your own order: { ids: [...] } with every item of this list exactly once.
+    router.put(`${path}/order`, async (req, res, next) => {
+      try {
+        const db = requireDatabase(database);
+        const ids = req.body?.ids;
+        if (!Array.isArray(ids) || ids.length > MAX_SOMETIMES) throw httpError(400, "Order is invalid.");
+        const clean = ids.map((value) => {
+          const id = idParam(value);
+          if (!id) throw httpError(400, "Item ID is invalid.");
+          return id;
+        });
+        await withTransaction(db, async (client) => {
+          const current = await client.query(
+            `SELECT id FROM reminder_items WHERE user_id = $1 AND list = $2 FOR UPDATE`,
+            [req.user.id, list]
+          );
+          const known = new Set(current.rows.map((row) => String(row.id)));
+          const sent = new Set(clean);
+          if (sent.size !== clean.length || sent.size !== known.size || clean.some((id) => !known.has(id))) {
+            throw httpError(409, "The list changed somewhere else. Reload and try again.");
+          }
+          for (const [position, id] of clean.entries()) {
+            await client.query(
+              `UPDATE reminder_items SET position = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2`,
+              [id, req.user.id, position]
+            );
+          }
+        });
+        res.json(await listItemsJson(db, req.user.id, list));
+      } catch (error) {
+        next(error);
+      }
+    });
+
+    router.post(`${path}/sort-az`, async (req, res, next) => {
+      try {
+        const db = requireDatabase(database);
+        await db.query(
+          `UPDATE reminder_items SET position = NULL, updated_at = NOW() WHERE user_id = $1 AND list = $2`,
+          [req.user.id, list]
+        );
+        res.json(await listItemsJson(db, req.user.id, list));
+      } catch (error) {
+        next(error);
+      }
+    });
+
+    // "+": add to the recipe site's grocery list (it sorts into place there).
+    // The item stays on this list.
+    router.post(`${path}/:id/add-to-grocery`, async (req, res, next) => {
+      try {
+        const db = requireDatabase(database);
+        const item = await findItem(db, req.user.id, req.params.id);
+        const current = await recipeSite.listGrocery();
+        if (current.some((entry) => !entry.checked && nameKey(entry.name) === item.name_key)) {
+          throw httpError(409, `${item.name} is already on your grocery list.`);
+        }
+        await recipeSite.addGroceryItem({ name: item.name, quantity: null, unit: null });
+        res.json(await sortedList(db, req));
+      } catch (error) {
+        sendError(error, res, next);
+      }
+    });
   }
 
-  router.get("/sometimes", async (req, res, next) => {
-    try {
-      res.json(await sometimesJson(requireDatabase(database), req.user.id));
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  // One name per line; names already on the list are skipped.
-  router.post("/sometimes", async (req, res, next) => {
-    try {
-      const db = requireDatabase(database);
-      if (typeof req.body?.text !== "string") throw httpError(400, "Type at least one item.");
-      const names = req.body.text.split(/\r?\n/)
-        .map((line) => line.replace(/^[-*•\s]+/, "").replace(/\s+/g, " ").trim())
-        .filter(Boolean);
-      if (!names.length) throw httpError(400, "Type at least one item.");
-      if (names.length > MAX_LINES) throw httpError(400, `Add up to ${MAX_LINES} items at a time.`);
-      const valid = names.map(sometimesName);
-      const result = await withTransaction(db, async (client) => {
-        const existing = await client.query(
-          `SELECT name_key, position FROM reminder_items WHERE user_id = $1`,
-          [req.user.id]
-        );
-        const keys = new Set(existing.rows.map((row) => row.name_key));
-        const custom = existing.rows.some((row) => row.position !== null);
-        let next = existing.rows.reduce((max, row) => Math.max(max, row.position ?? -1), -1) + 1;
-        let added = 0;
-        let skipped = 0;
-        for (const name of valid) {
-          const key = nameKey(name);
-          if (keys.has(key)) { skipped += 1; continue; }
-          if (keys.size >= MAX_SOMETIMES) throw httpError(400, `The Sometimes list can hold up to ${MAX_SOMETIMES} items.`);
-          keys.add(key);
-          // In your own order, new items go to the bottom; alphabetical lists stay NULL.
-          await client.query(
-            `INSERT INTO reminder_items (user_id, name, name_key, position) VALUES ($1, $2, $3, $4)`,
-            [req.user.id, name, key, custom ? next++ : null]
-          );
-          added += 1;
-        }
-        return { added, skipped };
-      });
-      res.status(201).json({ ...result, ...(await sometimesJson(db, req.user.id)) });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  router.patch("/sometimes/:id", async (req, res, next) => {
-    try {
-      const db = requireDatabase(database);
-      const item = await findSometimes(db, req.user.id, req.params.id);
-      const name = sometimesName(req.body?.name);
-      const key = nameKey(name);
-      const clash = await db.query(
-        `SELECT 1 FROM reminder_items WHERE user_id = $1 AND name_key = $2 AND id <> $3`,
-        [req.user.id, key, item.id]
-      );
-      if (clash.rows.length) throw httpError(409, `${name} is already on your Sometimes list.`);
-      await db.query(
-        `UPDATE reminder_items SET name = $3, name_key = $4, updated_at = NOW() WHERE id = $1 AND user_id = $2`,
-        [item.id, req.user.id, name, key]
-      );
-      res.json(await sometimesJson(db, req.user.id));
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  router.delete("/sometimes/:id", async (req, res, next) => {
-    try {
-      const db = requireDatabase(database);
-      const item = await findSometimes(db, req.user.id, req.params.id);
-      await db.query(`DELETE FROM reminder_items WHERE id = $1 AND user_id = $2`, [item.id, req.user.id]);
-      res.json(await sometimesJson(db, req.user.id));
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  // Your own order: { ids: [...] } with every item exactly once.
-  router.put("/sometimes/order", async (req, res, next) => {
-    try {
-      const db = requireDatabase(database);
-      const ids = req.body?.ids;
-      if (!Array.isArray(ids) || ids.length > MAX_SOMETIMES) throw httpError(400, "Order is invalid.");
-      const clean = ids.map((value) => {
-        const id = idParam(value);
-        if (!id) throw httpError(400, "Item ID is invalid.");
-        return id;
-      });
-      await withTransaction(db, async (client) => {
-        const current = await client.query(
-          `SELECT id FROM reminder_items WHERE user_id = $1 FOR UPDATE`,
-          [req.user.id]
-        );
-        const known = new Set(current.rows.map((row) => String(row.id)));
-        const sent = new Set(clean);
-        if (sent.size !== clean.length || sent.size !== known.size || clean.some((id) => !known.has(id))) {
-          throw httpError(409, "The list changed somewhere else. Reload and try again.");
-        }
-        for (const [position, id] of clean.entries()) {
-          await client.query(
-            `UPDATE reminder_items SET position = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2`,
-            [id, req.user.id, position]
-          );
-        }
-      });
-      res.json(await sometimesJson(db, req.user.id));
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  router.post("/sometimes/sort-az", async (req, res, next) => {
-    try {
-      const db = requireDatabase(database);
-      await db.query(`UPDATE reminder_items SET position = NULL, updated_at = NOW() WHERE user_id = $1`, [req.user.id]);
-      res.json(await sometimesJson(db, req.user.id));
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  // "+": add to the recipe site's grocery list (it sorts into place there).
-  // The item stays on the Sometimes list.
-  router.post("/sometimes/:id/add-to-grocery", async (req, res, next) => {
-    try {
-      const db = requireDatabase(database);
-      const item = await findSometimes(db, req.user.id, req.params.id);
-      const current = await recipeSite.listGrocery();
-      if (current.some((entry) => !entry.checked && nameKey(entry.name) === item.name_key)) {
-        throw httpError(409, `${item.name} is already on your grocery list.`);
-      }
-      await recipeSite.addGroceryItem({ name: item.name, quantity: null, unit: null });
-      res.json(await sortedList(db, req));
-    } catch (error) {
-      sendError(error, res, next);
-    }
-  });
+  keptList("/sometimes", "sometimes", "Sometimes list");
+  keptList("/costco", "costco", "Costco list");
 
   // For the Settings card: is the site configured and does the key work?
   router.get("/status", async (_req, res) => {

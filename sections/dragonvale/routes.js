@@ -11,6 +11,7 @@ const {
   availabilityOf,
   availableNow,
   buildPathway,
+  childrenOf,
   describeHint,
   isBuyable,
   pathwaySteps,
@@ -19,6 +20,7 @@ const {
 } = require("../../core/dragonvale-breeding");
 
 const PAGE_SIZE = 50;
+const CHILDREN_LIMIT = 100;
 const SEARCH_LIMIT = 60;
 const REFRESH_GAP_MS = 5 * 60 * 1000;
 const RECENT_MOVE_HOURS = 24;
@@ -393,6 +395,40 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {} } = {}
       throw error;
     }
     res.status(201).json({ added: dragon.name, kind, eventName, ...(await breedingList(db, req)) });
+  }));
+
+  // Two typed parents -> what they can breed now. The breeding page picks the
+  // first "exact" child (the wiki names these parents), else lists "possible".
+  router.get("/children", route(async (req, res, db) => {
+    const [world, player] = await Promise.all([loadWorld(db), loadPlayer(db, req)]);
+    const byLower = new Map([...world.dragons.values()].filter((dragon) => dragon.in_wiki !== false)
+      .map((dragon) => [dragon.name.toLowerCase(), dragon]));
+    const parent = (value, label) => {
+      const name = optionalName(typeof value === "string" ? value : undefined, label);
+      if (!name) throw httpError(400, "Type both parents.");
+      const dragon = byLower.get(name.toLowerCase());
+      if (!dragon) throw httpError(404, `No dragon is called “${name}”. Pick one from the suggestions.`);
+      return dragon;
+    };
+    const a = parent(req.query.a, "First parent");
+    const b = parent(req.query.b, "Second parent");
+    const { exact, possible, exactNotNow } = childrenOf(a, b, world, player);
+    const onList = new Set((await db.query(
+      "SELECT dragon_id::text AS id FROM dv_breeding_list WHERE user_id = $1 AND moved_at IS NULL",
+      [req.user.id]
+    )).rows.map((row) => row.id));
+    const item = ({ dragon }) => ({
+      ...brief(dragon, player),
+      onList: onList.has(dragon.id),
+      lines: describeHint(world.hints.get(dragon.id)).lines
+    });
+    res.json({
+      parents: [a, b].map((dragon) => brief(dragon, player)),
+      exact: exact.map(item),
+      exactNotNow: exactNotNow.map(({ dragon, availability }) => ({ id: dragon.id, name: dragon.name, label: availability.label })),
+      possible: possible.slice(0, CHILDREN_LIMIT).map(item),
+      possibleTotal: possible.length
+    });
   }));
 
   async function openEntry(db, req) {

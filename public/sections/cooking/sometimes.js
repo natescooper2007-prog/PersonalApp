@@ -1,5 +1,6 @@
-// "Sometimes need": things bought now and then, under the grocery list. Stored
-// in the hub only and kept until deleted. "+" adds an item to the recipe site's
+// Kept lists under the grocery list: "Sometimes need" (things bought now and
+// then) and "Costco", which works the same way. Stored in the hub only and
+// kept until deleted. "+" adds an item to the recipe site's
 // grocery list (it stays here) and an "On list" badge shows while it is there,
 // unchecked. A–Z by default; dragging or Move up/down switches to your order.
 import { el } from "../../js/ui.js";
@@ -12,9 +13,33 @@ function setChildren(node, ...children) {
   node.replaceChildren(...children.flat().filter((child) => child !== null && child !== undefined && child !== false));
 }
 
+const LISTS = {
+  sometimes: {
+    url: "/api/cooking/sometimes",
+    heading: "Sometimes need",
+    hint: "Things you buy now and then. Tap + to put one on the grocery list; it stays here.",
+    addLabel: "Add things you sometimes need, one per line",
+    deleteFrom: "Sometimes need",
+    copyLabel: "Copy the Sometimes list as text",
+    empty: "Nothing here yet. Add things you buy now and then, like dish soap or batteries."
+  },
+  costco: {
+    url: "/api/cooking/costco",
+    heading: "Costco",
+    hint: "Things you get at Costco. Tap + to put one on the grocery list; it stays here.",
+    addLabel: "Add things you get at Costco, one per line",
+    deleteFrom: "Costco",
+    copyLabel: "Copy the Costco list as text",
+    empty: "Nothing here yet. Add things you get at Costco, like paper towels or coffee."
+  }
+};
+
+// list: "sometimes" or "costco".
 // getGroceryKeys(): Set of name keys of unchecked grocery items, or null if the list isn't loaded.
 // onGroceryChange(data): the sorted grocery list after "+".
-export function createSometimes({ api, getGroceryKeys, onGroceryChange }) {
+export function createSometimes({ api, getGroceryKeys, onGroceryChange, list = "sometimes" }) {
+  const config = LISTS[list];
+  const headingId = `ck-${list}-heading`;
   const state = {
     items: null,
     customOrder: false,
@@ -29,7 +54,7 @@ export function createSometimes({ api, getGroceryKeys, onGroceryChange }) {
   };
   let disposed = false;
 
-  const node = el("section", { class: "ck-sometimes", "aria-labelledby": "ck-sometimes-heading" });
+  const node = el("section", { class: "ck-sometimes", "aria-labelledby": headingId, "data-list": list });
   const listSlot = el("div", { class: "ck-sometimes-body" });
   const status = el("p", { class: "ck-status", role: "status" });
 
@@ -72,7 +97,7 @@ export function createSometimes({ api, getGroceryKeys, onGroceryChange }) {
 
   async function load() {
     try {
-      apply(await api.get("/api/cooking/sometimes"));
+      apply(await api.get(config.url));
       state.loadError = null;
     } catch (error) {
       state.loadError = error;
@@ -90,7 +115,7 @@ export function createSometimes({ api, getGroceryKeys, onGroceryChange }) {
     state.focusHandleId = document.activeElement?.closest?.(".ck-some-item")?.dataset.itemId === id ? id : state.focusHandleId;
     run(async () => {
       try {
-        apply(await api.put("/api/cooking/sometimes/order", { ids: items.map((item) => item.id) }));
+        apply(await api.put(`${config.url}/order`, { ids: items.map((item) => item.id) }));
       } catch (error) {
         state.items = previous;
         throw error;
@@ -104,7 +129,7 @@ export function createSometimes({ api, getGroceryKeys, onGroceryChange }) {
       class: "form-control ck-add-input",
       rows: "1",
       placeholder: "Add things, one per line",
-      "aria-label": "Add things you sometimes need, one per line",
+      "aria-label": config.addLabel,
       maxlength: "6000"
     });
     const grow = () => { input.rows = Math.min(8, Math.max(1, input.value.split("\n").length)); };
@@ -122,7 +147,7 @@ export function createSometimes({ api, getGroceryKeys, onGroceryChange }) {
         const text = input.value.trim();
         if (!text) { input.focus(); return; }
         run(async () => {
-          const result = await api.post("/api/cooking/sometimes", { text });
+          const result = await api.post(config.url, { text });
           apply(result);
           input.value = "";
           grow();
@@ -146,7 +171,7 @@ export function createSometimes({ api, getGroceryKeys, onGroceryChange }) {
       const name = input.value.trim();
       if (!name || name === item.name) { state.editingId = null; draw(); return; }
       run(async () => {
-        apply(await api.patch(`/api/cooking/sometimes/${item.id}`, { name }));
+        apply(await api.patch(`${config.url}/${item.id}`, { name }));
         state.editingId = null;
       }, { success: "Saved." });
     };
@@ -176,14 +201,14 @@ export function createSometimes({ api, getGroceryKeys, onGroceryChange }) {
 
     if (state.confirmId === item.id) {
       setChildren(row, el("div", { class: "ck-some-confirm", role: "group", "aria-label": `Delete ${item.name}` },
-        el("p", {}, `Delete “${item.name}” from Sometimes need?`),
+        el("p", {}, `Delete “${item.name}” from ${config.deleteFrom}?`),
         el("div", { class: "ck-menu-row" },
           el("button", {
             type: "button",
             class: "button button-danger",
             disabled: state.busy,
             onclick: () => run(async () => {
-              apply(await api.delete(`/api/cooking/sometimes/${item.id}`));
+              apply(await api.delete(`${config.url}/${item.id}`));
               state.confirmId = null;
             }, { success: `Deleted ${item.name}.` })
           }, "Delete"),
@@ -226,7 +251,7 @@ export function createSometimes({ api, getGroceryKeys, onGroceryChange }) {
           "aria-label": onList ? `${item.name} is on the grocery list` : `Add ${item.name} to the grocery list`,
           disabled: onList || state.busy,
           onclick: () => run(async () => {
-            const data = await api.post(`/api/cooking/sometimes/${item.id}/add-to-grocery`);
+            const data = await api.post(`${config.url}/${item.id}/add-to-grocery`);
             onGroceryChange(data);
           }, { success: `Added ${item.name} to the grocery list.` })
         }, icon(onList ? "check" : "plus")),
@@ -261,10 +286,10 @@ export function createSometimes({ api, getGroceryKeys, onGroceryChange }) {
               type: "button",
               class: "button button-secondary",
               disabled: state.busy,
-              onclick: () => run(async () => apply(await api.post("/api/cooking/sometimes/sort-az")), { success: "Sorted A to Z." })
+              onclick: () => run(async () => apply(await api.post(`${config.url}/sort-az`)), { success: "Sorted A to Z." })
             }, "Sort A–Z") : null,
             copyButton({
-              ariaLabel: "Copy the Sometimes list as text",
+              ariaLabel: config.copyLabel,
               iconNode: icon("copy"),
               getText: () => sometimesText(state.items),
               onResult: ({ ok, empty, text }) => {
@@ -278,7 +303,7 @@ export function createSometimes({ api, getGroceryKeys, onGroceryChange }) {
         state.manualCopy ? manualCopyPanel(state.manualCopy, () => { state.manualCopy = null; draw(); }) : null,
         state.items.length
           ? el("ul", { class: "ck-items ck-some-list card" }, state.items.map((item, index) => itemRow(item, index, keys)))
-          : el("p", { class: "card ck-empty muted" }, "Nothing here yet. Add things you buy now and then, like dish soap or batteries.")
+          : el("p", { class: "card ck-empty muted" }, config.empty)
       );
     }
     addButton.disabled = state.busy;
@@ -292,8 +317,8 @@ export function createSometimes({ api, getGroceryKeys, onGroceryChange }) {
 
   // Heading, add box and status are built once, so typing survives redraws.
   setChildren(node,
-    el("h2", { class: "ck-sometimes-heading", id: "ck-sometimes-heading" }, "Sometimes need"),
-    el("p", { class: "ck-sometimes-hint muted" }, "Things you buy now and then. Tap + to put one on the grocery list; it stays here."),
+    el("h2", { class: "ck-sometimes-heading", id: headingId }, config.heading),
+    el("p", { class: "ck-sometimes-hint muted" }, config.hint),
     addForm(),
     status,
     listSlot

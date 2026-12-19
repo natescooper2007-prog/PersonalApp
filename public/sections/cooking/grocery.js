@@ -31,7 +31,8 @@ export function renderGrocery(root, { api }) {
   const body = el("div", { class: "ck-grocery-body" });
   // Sometimes need sits under the grocery list and loads on its own, so it
   // still works when the recipe site is down.
-  const sometimes = createSometimes({
+  // Costco works the same way and sits under Sometimes need.
+  const keptListOptions = {
     api,
     getGroceryKeys: () => state.data
       ? new Set(state.data.categories.flatMap((category) => category.items.filter((item) => !item.checked).map((item) => item.key)))
@@ -42,8 +43,10 @@ export function renderGrocery(root, { api }) {
         draw();
       }
     }
-  });
-  root.replaceChildren(el("div", { class: "ck-grocery-page" }, body, sometimes.node));
+  };
+  const sometimes = createSometimes({ ...keptListOptions, list: "sometimes" });
+  const costco = createSometimes({ ...keptListOptions, list: "costco" });
+  root.replaceChildren(el("div", { class: "ck-grocery-page" }, body, sometimes.node, costco.node));
 
   function say(text, type = "info") {
     state.message = text ? { text, type } : null;
@@ -218,6 +221,7 @@ export function renderGrocery(root, { api }) {
       state.data.checkedCount += checked ? 1 : -1;
       drawToolbar();
       sometimes.draw();
+      costco.draw();
       try {
         await api.patch(`/api/cooking/grocery/items/${item.id}`, { checked });
       } catch (error) {
@@ -227,6 +231,7 @@ export function renderGrocery(root, { api }) {
         state.data.checkedCount += checked ? -1 : 1;
         drawToolbar();
         sometimes.draw();
+        costco.draw();
         say(error.message, "error");
       }
     });
@@ -344,11 +349,13 @@ export function renderGrocery(root, { api }) {
     );
     if (state.message) say(state.message.text, state.message.type);
     sometimes.draw();
+    costco.draw();
   }
 
   draw();
   load().then(draw);
   sometimes.load();
+  costco.load();
 
   // Pick up changes made on the website when you come back to the app.
   const onVisible = () => {
@@ -361,6 +368,7 @@ export function renderGrocery(root, { api }) {
   return () => {
     disposed = true;
     sometimes.dispose();
+    costco.dispose();
     document.removeEventListener("visibilitychange", onVisible);
   };
 }

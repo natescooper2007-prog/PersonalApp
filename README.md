@@ -379,6 +379,13 @@ its handle (or use the arrow keys on the handle, or Move up/down after tapping i
 **Sort A–Z** goes back to alphabetical. **Copy** copies it one item per line.
 Migration `012_sometimes_items.sql` adds its table.
 
+**Costco.** Under Sometimes need, a second list that works exactly the same way (add
+several lines at once, tap to edit, trash with confirm, reorder, **+**, **On list**,
+Copy). The two lists are separate: an item can be on both, and reordering or sorting one
+leaves the other alone. Its routes are `/api/cooking/costco/*`, the same as
+`/api/cooking/sometimes/*`. Migration `017_costco_list.sql` adds a `list` column
+(`sometimes` | `costco`) to `reminder_items`, so names are unique per list.
+
 **Recipe board.** Three columns: Want to make, Have the stuff to make, Want to add to my
 website. On a phone, tabs show one column at a time; drag a card by its handle (⋮⋮) to
 reorder it, or onto a tab to move it to the top of that column. From 720px wide all three
@@ -427,6 +434,10 @@ nothing was ever imported, the sections are seeded from the sheet.
 - **Breeding:** event combos first, then permanent (only permanent with no event). Adding a dragon
   looks up its combo and suggests a pair (you can type the parents instead). Ticked "Got it"
   combos move to My dragons when you leave the page; "Moved to My dragons" offers Undo for a day.
+  **By parents** works the other way round: type two parents and the app picks the dragon the
+  wiki names those two as parents of (if it can be bred now), otherwise it lists everything they
+  can breed now (named parents and elements covered; primaries when a parent has the element),
+  ones you don't own first. `GET /api/dragonvale/children?a=&b=`, rules in `childrenOf()`.
 - **Rift breeding:** rift-only dragons by required alignment, then "No specific alignment".
 - **Pathways:** the tree of what to breed, down to dragons you own or can buy for DragonCash
   (the 10 primaries), and **Add whole path**.

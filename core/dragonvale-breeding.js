@@ -158,6 +158,57 @@ function suggestPairs(target, world, player, { limit = 4, pool = candidatePool(w
 
 const suggestPair = (target, world, player) => suggestPairs(target, world, player, { limit: 1 })[0] || null;
 
+// ---- What two parents make ----
+
+// Does the hint say anything a pair can be checked against?
+const hasPairRule = (hint) => Boolean(hint.required_dragons.length || parentElements(hint).length ||
+  hint.both_parents_elements.length || hint.minimum_elements || hint.any_pair);
+
+const isPrimary = (dragon) => isBuyable(dragon) && dragon.elements.length === 1;
+
+// Dragons two parents can breed. exact: the hint names these parents (and any
+// elements it also asks for are covered), available now. possible: no named
+// parents, the pair covers the elements, available now. exactNotNow: named
+// these parents but can't be bred at the moment (shown as a note).
+function childrenOf(parentA, parentB, world, player) {
+  const pair = [{ dragon: parentA }, { dragon: parentB }];
+  const exact = [];
+  const possible = [];
+  const exactNotNow = [];
+  for (const dragon of world.dragons.values()) {
+    if (dragon.in_wiki === false) continue;
+    const hint = world.hints.get(String(dragon.id));
+    const availability = availabilityOf(dragon, player);
+    const now = availability.state === "available" && availability.breedable;
+    // Primaries (Fire, Plant…) have no wiki hint: a parent with the element can breed one.
+    if (!hint && isPrimary(dragon)) {
+      if (now && pair.some(({ dragon: parent }) => parent.elements.includes(dragon.elements[0]))) possible.push({ dragon, availability });
+      continue;
+    }
+    if (!hint || !describeHint(hint).breedable || !hasPairRule(hint)) continue;
+    if (hint.required_dragons.length) {
+      // Every named parent must be one of the two (a dragon named twice needs both).
+      const left = [String(parentA.id), String(parentB.id)];
+      const fits = hint.required_dragons.every((name) => {
+        const index = left.indexOf(String(world.byName.get(name)?.id));
+        if (index < 0) return false;
+        left.splice(index, 1);
+        return true;
+      });
+      if (!fits || !covers(hint, ...pair)) continue;
+      (now ? exact : exactNotNow).push({ dragon, availability });
+    } else if (now && (hint.any_pair || covers(hint, ...pair))) {
+      possible.push({ dragon, availability });
+    }
+  }
+  // Ones you don't own first, then event, limited, permanent; game order inside each.
+  const rank = { event: 0, limited: 1, permanent: 2 };
+  const order = (a, b) => player.owned.has(String(a.dragon.id)) - player.owned.has(String(b.dragon.id)) ||
+    (rank[a.availability.kind] ?? 3) - (rank[b.availability.kind] ?? 3) ||
+    (a.dragon.wiki_order ?? 1e9) - (b.dragon.wiki_order ?? 1e9);
+  return { exact: exact.sort(order), possible: possible.sort(order), exactNotNow: exactNotNow.sort(order) };
+}
+
 // ---- Pathways ----
 
 // Tree from the target down to dragons you own or can buy. Node:
@@ -262,6 +313,7 @@ module.exports = {
   availableNow,
   buildPathway,
   candidatePool,
+  childrenOf,
   describeHint,
   isBuyable,
   isRiftOnly,

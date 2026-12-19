@@ -146,6 +146,7 @@
 }
 .dv-search .dv-search-input { padding-left: 40px; }
 .dv-filters { display: grid; gap: 8px; }
+.dv-segmented.dv-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .dv-segmented.dv-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .dv-segmented.dv-cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .dv-segmented-small .segmented-tab { font-size: 0.85rem; }
@@ -334,6 +335,19 @@
 .dv-add-combo { display: grid; gap: 8px; }
 .dv-add-combo .dv-field-label { margin-top: 0; }
 .dv-add-combo .button svg { width: 18px; height: 18px; }
+.dv-pair-mode, .dv-pair-results, .dv-child-group { display: grid; gap: 8px; }
+.dv-pair-title { margin: 4px 0 0; font-weight: 700; overflow-wrap: anywhere; }
+.dv-child-group .dv-suggestion-label { margin: 0; }
+.dv-child-list { display: grid; margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: 12px; }
+.dv-child-list > li + li { border-top: 1px solid var(--border); }
+.dv-child { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 4px 10px; cursor: pointer; }
+.dv-child.is-on-list { cursor: default; opacity: 0.6; }
+.dv-child-radio { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
+.dv-child-copy { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.dv-child-name { font-weight: 650; overflow-wrap: anywhere; }
+.dv-child-more summary { display: flex; align-items: center; min-height: 44px; color: var(--accent); cursor: pointer; }
+.dv-child-more .dv-child-list { margin-top: 4px; }
+.dv-pair-results .button svg, .dv-pair-mode .button svg { width: 18px; height: 18px; }
 .dv-tick-note { margin: 0 4px; color: var(--accent); font-size: 0.88rem; }
 .dv-combo-row { padding: 6px 8px 6px 4px; }
 .dv-combo-line { display: flex; align-items: flex-start; gap: 6px; }

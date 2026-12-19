@@ -411,6 +411,49 @@ test("Sometimes +: adds to the grocery list, stays on Sometimes, refuses a dupli
   assert.equal((await call("POST", `/sometimes/${oil}/add-to-grocery`)).status, 200);
 });
 
+// ---- Costco: the same as Sometimes need, kept apart ----
+
+test("Costco: its own list; the same name can be on both; order and delete stay per list", async (t) => {
+  const site = fakeSite();
+  const { call, database } = await setup(t, { site });
+  await call("POST", "/sometimes", { text: "Batteries\nDish soap" });
+  const added = await call("POST", "/costco", { text: "Paper towels\nbattery\nCoffee\nCoffee" });
+  assert.equal(added.status, 201);
+  assert.deepEqual([added.body.added, added.body.skipped], [3, 1]);
+  assert.deepEqual(someNames(added.body), ["battery", "Coffee", "Paper towels"]);
+  assert.deepEqual(someNames((await call("GET", "/sometimes")).body), ["Batteries", "Dish soap"]);
+
+  const ids = Object.fromEntries(added.body.items.map((item) => [item.name, item.id]));
+  const someIds = (await call("GET", "/sometimes")).body.items.map((item) => item.id);
+  // An order must list exactly this list's items.
+  assert.equal((await call("PUT", "/costco/order", { ids: [...Object.values(ids), ...someIds] })).status, 409);
+  const ordered = await call("PUT", "/costco/order", { ids: [ids["Paper towels"], ids.Coffee, ids.battery] });
+  assert.deepEqual(someNames(ordered.body), ["Paper towels", "Coffee", "battery"]);
+  assert.equal((await call("GET", "/sometimes")).body.customOrder, false);
+  assert.equal((await call("POST", "/costco/sort-az")).body.customOrder, false);
+
+  // Items of the other list are not found here.
+  assert.equal((await call("PATCH", `/costco/${someIds[0]}`, { name: "Mine" })).status, 404);
+  assert.equal((await call("DELETE", `/sometimes/${ids.Coffee}`)).status, 404);
+  assert.equal((await call("PATCH", `/costco/${ids.Coffee}`, { name: "paper towel" })).status, 409);
+  assert.equal((await call("PATCH", `/costco/${ids.Coffee}`, { name: "Dish soap" })).status, 200);
+  assert.equal((await call("DELETE", `/costco/${ids.battery}`)).status, 200);
+  assert.deepEqual(someNames((await call("GET", "/sometimes")).body), ["Batteries", "Dish soap"]);
+  assert.deepEqual(someNames((await call("GET", "/costco")).body), ["Dish soap", "Paper towels"]);
+
+  const towels = await call("POST", `/costco/${ids["Paper towels"]}/add-to-grocery`);
+  assert.equal(towels.status, 200);
+  assert.deepEqual(site.calls.find((entry) => entry[0] === "add")[1], { name: "Paper towels", quantity: null, unit: null });
+  assert.equal((await call("POST", `/costco/${ids["Paper towels"]}/add-to-grocery`)).status, 409);
+
+  const other = await createUser(database, { username: "other" });
+  const { rows } = await database.query(
+    "INSERT INTO reminder_items (user_id, list, name, name_key) VALUES ($1, 'costco', 'Theirs', 'theirs') RETURNING id",
+    [other.id]
+  );
+  assert.equal((await call("DELETE", `/costco/${rows[0].id}`)).status, 404);
+});
+
 // ---- Copy as text ----
 
 test("copy text: headings, amount first, unchecked only, blank line between groups", async () => {
