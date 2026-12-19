@@ -1,0 +1,14 @@
+{
+  "_comment": "Reviewed spellings in the wiki's Data:Limited.json that don't match a dragon name in Data:Dragons.json. Only names listed here are mapped; any other mismatch is reported by the import, never guessed.",
+  "names": {
+    "First Snowflake": "Snowflake 1",
+    "Second Snowflake": "Snowflake 2",
+    "Third Snowflake": "Snowflake 3",
+    "Fourth Snowflake": "Snowflake 4",
+    "Fifth Snowflake": "Snowflake 5",
+    "Sixth Snowflake": "Snowflake 6",
+    "Seventh Snowflake": "Snowflake 7",
+    "Icearade": "Icecarade",
+    "Saccahrine": "Saccharine"
+  }
+}

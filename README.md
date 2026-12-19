@@ -398,6 +398,45 @@ in the item's edit panel), and add, rename, reorder or delete groups
 default items** adds back defaults you deleted, at the end of their group, without
 removing anything.
 
+### DragonVale
+
+More → DragonVale opens six tiles: Dragonarium, Breeding, Rift breeding, Pathways,
+Available now, and Event & settings (migration `016_dragonvale.sql`).
+
+**Dragon database.** `npm run dv:import`, or **Refresh from wiki** in DragonVale's Event &
+settings (at most once every 5 minutes), imports the shared facts from the DragonVale wiki's
+`Data:Dragons.json`, `Data:BreedingHints.json`, `Data:Limited.json` and `Data:Dragonarium.json`:
+names, sections in Dragonarium order, elements, rarity, limited/permanent, availability and
+breeding requirements. No descriptions, prices or images: each dragon links to its wiki page.
+The wiki blocks `?action=raw` for scripts (a Cloudflare check), so the importer reads the same
+page source through the wiki's MediaWiki API. Each import checks the sections against your
+sheet, `data/dragonarium-sections.csv`, and the report (Event & settings → Import report) lists
+any differences, names it couldn't match, and dragons without a wiki page. The only name
+mapping is the reviewed `data/dragonvale-name-fixes.json`. Section memberships the wiki is
+missing go in `data/dragonarium-section-fixes.json` (for example Mistletoe in Cold); each import
+adds them, and the report says when the wiki has caught up so a fix can be removed. If the wiki can't be reached and
+nothing was ever imported, the sections are seeded from the sheet.
+
+**Using it.**
+- **Dragonarium:** sections in game order with owned/total (each section's dragons A to Z), search across all dragons, All / Owned / Missing
+  and Elemental / Epic / Special filters. Tap a dragon to mark it owned (an Undo toast follows
+  each tap); ⓘ opens its page with Prev / Next through the section. Dragons not available now
+  are grayed out; limited ones that can't be confirmed say "availability unsure".
+- **Event:** pick the wiki's event, type one, or No event; it stays until you change it. Its
+  dragons count as available, and limited dragons added to the breeding list are filed under it.
+- **Breeding:** event combos first, then permanent (only permanent with no event). Adding a dragon
+  looks up its combo and suggests a pair (you can type the parents instead). Ticked "Got it"
+  combos move to My dragons when you leave the page; "Moved to My dragons" offers Undo for a day.
+- **Rift breeding:** rift-only dragons by required alignment, then "No specific alignment".
+- **Pathways:** the tree of what to breed, down to dragons you own or can buy for DragonCash
+  (the 10 primaries), and **Add whole path**.
+- **Available now:** dragons you don't own that can be bred now, 50 at a time.
+
+Suggested pairs come from the wiki's hints (elements between the parents, required parents) and
+the dragons you own. A "Rift" element in a hint is treated as coming from breeding in the Rift,
+not from a parent (the wiki lists Viridian as Dodo + Malachite, neither of which has it). Traits,
+caves, weather and alignment are shown as text to check.
+
 ### Home reminders
 
 Home has a **Reminders** section right under Every day (migration `014_reminders.sql`).

@@ -1,0 +1,29 @@
+{
+  "_comment": "Reviewed Dragonarium memberships that the wiki's Data:Dragonarium.json doesn't list (Sakura and Mistletoe belong in every elemental section of their elements). Each import adds these (the dragon keeps its other sections) and reports any the wiki has since added itself, so the fix can be removed.",
+  "add": [
+    {
+      "dragon": "Mistletoe",
+      "section": "Cold"
+    },
+    {
+      "dragon": "Mistletoe",
+      "section": "Plant"
+    },
+    {
+      "dragon": "Mistletoe",
+      "section": "Earth"
+    },
+    {
+      "dragon": "Sakura",
+      "section": "Plant"
+    },
+    {
+      "dragon": "Sakura",
+      "section": "Earth"
+    },
+    {
+      "dragon": "Sakura",
+      "section": "Fire"
+    }
+  ]
+}

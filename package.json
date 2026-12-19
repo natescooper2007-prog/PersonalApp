@@ -12,6 +12,7 @@
     "user:create": "node scripts/create-user.js",
     "check:claude": "node scripts/check-claude.js",
     "sync:brightspace": "node scripts/sync-brightspace.js",
+    "dv:import": "node scripts/dv-import.js",
     "icons": "node scripts/make-icons.js",
     "test": "node --test test/"
   },

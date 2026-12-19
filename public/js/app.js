@@ -2,7 +2,7 @@
 //
 // View contract (public/sections/<id>/view.js):
 //   export async function render(root, ctx) { ... }   // may return a cleanup function
-//   ctx = { api, session, navigate, subpath, setTitle }
+//   ctx = { api, session, navigate, subpath, setTitle, setBack }
 //   subpath: for sections with sub-pages (subpages: true), the rest of the path after the
 //   section's own path, e.g. "/log/12" on /workouts/log/12; "" on the section page itself.
 //   session.today.date is "today" in your time zone, computed by the server. Use it (and
@@ -86,6 +86,13 @@ async function show(pathname) {
       navigate,
       subpath,
       setTitle: (text) => { titleEl.textContent = text; },
+      // Deeper sub-pages can point the back arrow somewhere other than the section.
+      setBack: (path, label) => {
+        if (token !== renderToken) return;
+        backButton.hidden = false;
+        backButton.dataset.target = path;
+        backButton.setAttribute("aria-label", label || "Back");
+      },
       moreSections: sections.filter((s) => s.placement === "more")
     };
     const result = await module.render(view, ctx);

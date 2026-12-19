@@ -309,6 +309,7 @@ Aquacorn,Cold,Elemental
 Flickerflame,Cold,Elemental
 Void,Cold,Elemental
 Aperture,Cold,Elemental
+Mistletoe,Cold,Elemental
 Jasper,Crystalline,Epic
 Tourmaline,Crystalline,Epic
 Bismuth,Crystalline,Epic
@@ -426,6 +427,8 @@ Bouldershock,Earth,Elemental
 Whirlwind,Earth,Elemental
 Burrow,Earth,Elemental
 Khamsin,Earth,Elemental
+Mistletoe,Earth,Elemental
+Sakura,Earth,Elemental
 Outrider,Enhanced,Special
 Darcowl,Enhanced,Special
 Quantum,Enhanced,Special
@@ -487,6 +490,7 @@ Daylily,Fire,Elemental
 Flickerflame,Fire,Elemental
 Burrow,Fire,Elemental
 Ignaqtus,Fire,Elemental
+Sakura,Fire,Elemental
 Antarian,Galactic,Epic
 Sorarian,Galactic,Epic
 Polarian,Galactic,Epic
@@ -1040,6 +1044,8 @@ Poshwing,Plant,Elemental
 Etch,Plant,Elemental
 Razortail,Plant,Elemental
 Bellflower,Plant,Elemental
+Mistletoe,Plant,Elemental
+Sakura,Plant,Elemental
 Rainbow,Rainbow,Epic
 Leap Year,Rainbow,Epic
 Celtic,Rainbow,Epic
