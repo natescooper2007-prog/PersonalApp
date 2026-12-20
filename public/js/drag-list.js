@@ -1,9 +1,11 @@
 // Drag to reorder rows (pointer events: mouse, touch and pen). Rows are
 // <li data-item-id>, dragged by their handle. By default a row stays in its own
 // list; targetLists(sourceList) can return other lists it may be dropped into
-// (Triathlon groups). onMove(id, newIndex, targetList, sourceList) runs on drop. Escape or a
+// (Triathlon groups, Work's stage columns). onMove(id, newIndex, targetList, sourceList) runs
+// on drop. Lists may be stacked or side by side (a board): the nearest one to the pointer wins,
+// and the dragged copy follows the pointer sideways when lists sit side by side. Escape or a
 // cancelled pointer puts it back. Styles: .drag-ghost, .drag-placeholder (app.css).
-// Used by Cooking (Sometimes need) and Triathlon.
+// Used by Cooking (Sometimes need and Costco), Triathlon and Work.
 import { el } from "./ui.js";
 
 const DRAG_START_PX = 4;
@@ -18,21 +20,24 @@ export function sortableList({ isBusy = () => false, onMove, onIdle = () => {}, 
     return [...list.children].filter((node) => node.dataset.itemId && !node.classList.contains("is-dragging"));
   }
 
-  // The list under the pointer, or the nearest one above or below it (the gaps
-  // between groups hold headings and add boxes).
-  function listAt(y) {
+  // The list under the pointer, or the nearest one (the gaps between groups
+  // hold headings and add boxes). Hidden lists (width 0) are skipped.
+  function listAt(x, y) {
     let best = drag.list;
     let bestDistance = Infinity;
     for (const list of drag.lists) {
       const rect = list.getBoundingClientRect();
-      const distance = y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0;
+      if (!rect.width && !rect.height) continue;
+      const dy = y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0;
+      const dx = x < rect.left ? rect.left - x : x > rect.right ? x - rect.right : 0;
+      const distance = dx + dy;
       if (distance < bestDistance) { best = list; bestDistance = distance; }
     }
     return best;
   }
 
-  function place(y) {
-    drag.target = drag.lists.length > 1 ? listAt(y) : drag.list;
+  function place(y, x = drag.x) {
+    drag.target = drag.lists.length > 1 ? listAt(x, y) : drag.list;
     const before = rows(drag.target).find((node) => {
       const rect = node.getBoundingClientRect();
       return y < rect.top + rect.height / 2;
@@ -56,6 +61,7 @@ export function sortableList({ isBusy = () => false, onMove, onIdle = () => {}, 
   function onPointerMove(event) {
     if (!drag || event.pointerId !== drag.pointerId) return;
     drag.y = event.clientY;
+    drag.x = event.clientX;
     if (!drag.started) {
       if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < DRAG_START_PX) return;
       drag.started = true;
@@ -73,7 +79,8 @@ export function sortableList({ isBusy = () => false, onMove, onIdle = () => {}, 
       drag.frame = requestAnimationFrame(scroll);
     }
     event.preventDefault();
-    drag.ghost.style.transform = `translate(${drag.left}px, ${event.clientY - drag.offsetY}px)`;
+    const left = drag.sideways ? event.clientX - drag.offsetX : drag.left;
+    drag.ghost.style.transform = `translate(${left}px, ${event.clientY - drag.offsetY}px)`;
     place(event.clientY);
   }
 
@@ -114,19 +121,28 @@ export function sortableList({ isBusy = () => false, onMove, onIdle = () => {}, 
       handle.setPointerCapture?.(event.pointerId);
       const rect = row.getBoundingClientRect();
       const list = row.parentElement;
+      const lists = targetLists(list);
+      // Side by side when another visible list starts at a different left edge.
+      const sideways = lists.some((other) => {
+        const box = other.getBoundingClientRect();
+        return (box.width || box.height) && Math.abs(box.left - list.getBoundingClientRect().left) > 8;
+      });
       drag = {
         id: row.dataset.itemId,
         row,
         list,
-        lists: targetLists(list),
+        lists,
+        sideways,
         target: list,
         handle,
         pointerId: event.pointerId,
         startX: event.clientX,
         startY: event.clientY,
         offsetY: event.clientY - rect.top,
+        offsetX: event.clientX - rect.left,
         left: rect.left,
         y: event.clientY,
+        x: event.clientX,
         fromIndex: rows(list).indexOf(row),
         started: false
       };

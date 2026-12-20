@@ -469,6 +469,18 @@
 .dv-refresh-card { display: grid; gap: 10px; }
 .dv-refresh-card .dv-card-title { margin: 0; }
 .dv-refresh-card .button svg { width: 18px; height: 18px; }
+.dv-sheet-card { display: grid; gap: 10px; }
+.dv-sheet-card .dv-card-title { margin: 0; }
+.dv-sheet-card .button svg { width: 18px; height: 18px; }
+.dv-sheet-preview { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
+.dv-sheet-preview p { margin: 0; }
+.dv-sheet-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.dv-sheet-actions .button { flex: 1 1 120px; min-height: 44px; }
+.dv-sheet-list summary { display: flex; align-items: center; min-height: 44px; color: var(--accent); cursor: pointer; }
+.dv-sheet-list ul { margin: 0; padding-left: 18px; font-size: 0.88rem; overflow-wrap: anywhere; }
+.dv-sheet-list li + li { margin-top: 4px; }
+.dv-sheet-list p { overflow-wrap: anywhere; }
+.dv-sheet-link { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); }
 .dv-report p { margin: 0 0 4px; }
 .dv-report summary { display: flex; align-items: center; min-height: 44px; color: var(--accent); cursor: pointer; }
 .dv-report ul { margin: 0; padding-left: 18px; font-size: 0.88rem; overflow-wrap: anywhere; }

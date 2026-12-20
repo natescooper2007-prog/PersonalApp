@@ -1,5 +1,6 @@
-// Event & settings: the current event (from the wiki's list, typed, or none)
-// and Refresh from wiki with the last import's report.
+// Event & settings: the current event (from the wiki's list, typed, or none),
+// the checklist Google Sheet (column A ticked for owned dragons), and Refresh
+// from wiki with the last import's report.
 import { el } from "../../js/ui.js";
 import { icon } from "../../js/icons.js";
 import { API, BASE, createToast, errorBox, loading, setChildren, shortDate } from "./common.js";
@@ -42,6 +43,127 @@ function reportView(run) {
     el("details", {}, el("summary", {}, "Import report"), el("ul", {}, items.map((item) => el("li", {}, item)))));
 }
 
+const when = (value) => new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+function nameList(summary, names) {
+  return el("details", { class: "dv-sheet-list" }, el("summary", {}, summary), el("p", { class: "dv-hint" }, names.join(", ")));
+}
+
+function unmatchedList(unmatched) {
+  if (!unmatched?.length) return null;
+  return el("details", { class: "dv-sheet-list" },
+    el("summary", {}, `${plural(unmatched.length, "name")} in the sheet match no dragon (left alone)`),
+    el("ul", {}, unmatched.map((entry) => el("li", {}, `${entry.name}: ${entry.places.join(", ")}${entry.count > entry.places.length ? `, +${entry.count - entry.places.length} more` : ""}`))));
+}
+
+// The checklist sheet card: preview and confirm the first sync, then sync any time
+// (changes to owned dragons sync on their own); Import from sheet adds, never removes.
+function createSheetCard(api, toast) {
+  const node = el("section", { class: "card dv-sheet-card", "aria-labelledby": "dv-sheet-title" });
+  const state = { info: null, error: null, busy: false, preview: null, importPreview: null };
+
+  async function load() {
+    try {
+      state.info = await api.get(`${API}/checklist`);
+      state.error = null;
+    } catch (error) {
+      state.error = error;
+    }
+    draw();
+  }
+
+  async function run(work) {
+    if (state.busy) return;
+    state.busy = true;
+    draw();
+    try {
+      await work();
+    } catch (error) {
+      toast.show(error.message, { error: true, ms: 8000 });
+      await load();
+    } finally {
+      state.busy = false;
+      draw();
+    }
+  }
+
+  const preview = () => run(async () => { state.preview = await api.post(`${API}/checklist/preview`); });
+  const sync = (confirm) => run(async () => {
+    const result = await api.post(`${API}/checklist/sync`, confirm ? { confirm: true } : {});
+    state.preview = null;
+    await load();
+    toast.show(result.check + result.uncheck
+      ? `Checklist synced: ticked ${result.check}, unticked ${result.uncheck}.`
+      : "Checklist already up to date.");
+  });
+  const importPreview = () => run(async () => {
+    const result = await api.post(`${API}/checklist/import/preview`);
+    if (!result.dragons.length) toast.show("No ticked dragons in the sheet that you don't own already.");
+    else state.importPreview = result;
+  });
+  const importApply = () => run(async () => {
+    const result = await api.post(`${API}/checklist/import`, { dragonIds: state.importPreview.dragons.map((dragon) => dragon.id) });
+    state.importPreview = null;
+    await load();
+    toast.show(result.added.length ? `Marked ${plural(result.added.length, "dragon")} as owned.` : "Nothing new to mark as owned.");
+  });
+
+  function previewBox() {
+    const p = state.preview;
+    return el("div", { class: "dv-sheet-preview", role: "status" },
+      el("p", {}, el("strong", {}, `Will check ${p.check}, uncheck ${p.uncheck}, unmatched ${p.unmatched.length}.`)),
+      el("p", { class: "muted dv-hint" }, `${p.rows} dragon rows on ${plural(p.tabs, "tab")}, ${plural(p.dragons, "dragon")}. Only column A (“1”) changes.${p.skippedTabs.length ? ` Not touched: ${p.skippedTabs.join(", ")}.` : ""}`),
+      p.checkDragons.length ? nameList(`Check: ${plural(p.checkDragons.length, "dragon")}`, p.checkDragons) : null,
+      p.uncheckDragons.length ? nameList(`Uncheck: ${plural(p.uncheckDragons.length, "dragon")}`, p.uncheckDragons) : null,
+      unmatchedList(p.unmatched),
+      el("div", { class: "dv-sheet-actions" },
+        el("button", { type: "button", class: "button button-primary", disabled: state.busy, onclick: () => sync(true) }, "Apply"),
+        el("button", { type: "button", class: "button button-secondary", disabled: state.busy, onclick: () => { state.preview = null; draw(); } }, "Cancel")));
+  }
+
+  function importBox() {
+    const { dragons } = state.importPreview;
+    return el("div", { class: "dv-sheet-preview", role: "status" },
+      el("p", {}, el("strong", {}, `Mark ${plural(dragons.length, "dragon")} as owned?`)),
+      el("p", { class: "dv-hint" }, dragons.map((dragon) => dragon.name).join(", ")),
+      el("p", { class: "muted dv-hint" }, "They're ticked in column A of the sheet. Nothing you own is removed."),
+      el("div", { class: "dv-sheet-actions" },
+        el("button", { type: "button", class: "button button-primary", disabled: state.busy, onclick: importApply }, "Mark as owned"),
+        el("button", { type: "button", class: "button button-secondary", disabled: state.busy, onclick: () => { state.importPreview = null; draw(); } }, "Cancel")));
+  }
+
+  function draw() {
+    const info = state.info;
+    const title = el("h2", { id: "dv-sheet-title", class: "dv-card-title" }, "Checklist sheet");
+    if (state.error) return setChildren(node, title, errorBox(state.error));
+    if (!info) return setChildren(node, title, loading());
+    const intro = el("p", { class: "muted dv-hint" }, "Ticks column A (“1”) of your DragonVale Event Checklist for every dragon you own and unticks the rest, on every tab a dragon appears. Nothing else in the sheet changes.");
+    if (!info.configured) {
+      return setChildren(node, title, intro, el("p", { class: "dv-hint" }, "Not set up: add DRAGONVALE_SHEET_ID to the server's settings."));
+    }
+    const last = info.lastResult;
+    const status = info.confirmedAt
+      ? el("p", { class: "dv-hint" }, info.lastSyncAt ? `Last sync ${when(info.lastSyncAt)}. Changes to your dragons sync a few seconds later.` : "Synced.")
+      : el("p", { class: "dv-hint" }, "Not synced yet. The first sync shows what it will change and writes only after you apply it.");
+    setChildren(node, title, intro, status,
+      info.lastError ? el("p", { class: "form-error", role: "alert" }, info.lastError) : null,
+      !state.preview && last ? unmatchedList(last.unmatched) : null,
+      state.preview ? previewBox()
+        : el("button", { type: "button", class: "button button-primary dv-wide", disabled: state.busy, onclick: info.confirmedAt ? () => sync(false) : preview },
+          icon("sync"), state.busy ? "Working…" : info.confirmedAt ? "Sync to checklist sheet" : "Preview sync"),
+      state.importPreview ? importBox()
+        : el("button", { type: "button", class: "button button-secondary dv-wide", disabled: state.busy, onclick: importPreview },
+          icon("download"), "Import from sheet"),
+      el("p", { class: "muted dv-hint" }, `Import from sheet marks dragons owned that are ticked in column A but not in the app.${info.confirmedAt ? "" : " If you ticked boxes by hand, import before the first sync: the sync unticks dragons you don't own."}${info.importedAt ? ` Last import ${when(info.importedAt)}.` : ""}`),
+      info.sheetUrl ? el("a", { class: "dv-sheet-link", href: info.sheetUrl, target: "_blank", rel: "noopener noreferrer" }, "Open the sheet") : null);
+  }
+
+  draw();
+  load();
+  return node;
+}
+
 export async function render(root, { api, setTitle, setBack }) {
   setTitle("Event & settings");
   setBack(BASE, "Back to DragonVale");
@@ -49,6 +171,7 @@ export async function render(root, { api, setTitle, setBack }) {
   const page = el("div", { class: "dv-page dv-settings" }, loading());
   root.append(page, toast.node);
   const state = { data: null, busy: false, refreshing: false };
+  const sheetCard = createSheetCard(api, toast);
 
   async function load() {
     try {
@@ -118,6 +241,8 @@ export async function render(root, { api, setTitle, setBack }) {
         el("p", { class: "dv-field-label" }, "Or type one that isn't listed"),
         customForm,
         event?.custom ? el("p", { class: "muted dv-hint" }, "The app doesn't know a typed event's dragons, so limited dragons show “availability unsure”.") : null),
+
+      sheetCard,
 
       el("section", { class: "card dv-refresh-card", "aria-labelledby": "dv-refresh-title" },
         el("h2", { id: "dv-refresh-title", class: "dv-card-title" }, "Dragon database"),

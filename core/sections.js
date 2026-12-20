@@ -10,6 +10,7 @@ const SECTIONS = [
   require("../sections/triathlon"),
   require("../sections/dragonvale"),
   require("../sections/ideas"),
+  require("../sections/work"),
   require("../sections/settings")
 ];
 

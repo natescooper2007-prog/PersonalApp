@@ -89,6 +89,78 @@ export async function render(root, { session, api }) {
   const listCard = el("div", { class: "card checklist-card" });
   const todoCard = el("div", { class: "card checklist-card" });
   const schoolCard = el("div", { class: "card school-deadlines" });
+  // Work follow-ups due today or overdue; the whole block is hidden when none are due.
+  const followUps = el("div", { class: "home-followups", hidden: true });
+  // Job application dates in the next 2 weeks (closing dates, interviews); hidden when none.
+  const jobDates = el("div", { class: "home-followups home-jobs", hidden: true });
+
+  const JOB_KINDS = { closes: "Applications close", interview: "Interview", assessment: "Online assessment", other: "Date" };
+  function jobWhen(entry) {
+    const day = formatLocalDate(entry.date, { weekday: "short", month: "short", day: "numeric" });
+    return entry.time ? deadlineDateTime(`${entry.date}T${entry.time}`) : day;
+  }
+
+  async function renderJobDates() {
+    let dates = [];
+    try {
+      ({ dates } = await api.get("/api/work/application-dates/upcoming"));
+    } catch {
+      return; // Work is optional on Home.
+    }
+    jobDates.hidden = dates.length === 0;
+    jobDates.replaceChildren(
+      el("h2", { class: "section-heading" }, "Job applications"),
+      el("p", { class: "muted home-school-caption" }, "Next 2 weeks"),
+      el("ul", { class: "card checklist home-followup-list" },
+        dates.map((entry) => el("li", {
+          class: `checklist-row home-deadline${entry.urgent ? " is-urgent" : ""}${entry.done ? " is-done" : ""}`
+        },
+          el("label", { class: "home-job-tick" }, el("input", {
+            type: "checkbox",
+            class: "home-job-check",
+            checked: entry.done,
+            "aria-label": `Mark ${JOB_KINDS[entry.kind] || "date"} for ${entry.application.role} at ${entry.application.company} ${entry.done ? "not done" : "done"}`,
+            onchange: async (event) => {
+              try {
+                await api.patch(`/api/work/application-dates/${encodeURIComponent(entry.id)}`, { done: event.target.checked });
+                await renderJobDates();
+              } catch (error) {
+                jobDates.append(el("p", { class: "view-error", role: "alert" }, error.message));
+              }
+            }
+          })),
+          el("a", { class: "home-followup-link", href: `/work/applications/${encodeURIComponent(entry.application.id)}` },
+            el("span", { class: "home-deadline-title" },
+              el("strong", {}, entry.application.company),
+              el("span", {}, `${JOB_KINDS[entry.kind] || "Date"} · ${entry.application.role}`),
+              el("span", { class: "home-deadline-meta" }, [jobWhen(entry), entry.note].filter(Boolean).join(" · "))))))));
+  }
+
+  async function renderFollowUps() {
+    let due = [];
+    try {
+      ({ followUps: due } = await api.get("/api/work/follow-ups"));
+    } catch {
+      return; // Work is optional on Home.
+    }
+    followUps.hidden = due.length === 0;
+    followUps.replaceChildren(
+      el("h2", { class: "section-heading" }, "Follow-ups"),
+      el("ul", { class: "card checklist home-followup-list" },
+        due.map((contact) => {
+          const overdue = contact.followUp === "overdue";
+          const when = overdue ? `Overdue · was due ${formatLocalDate(contact.nextFollowUp, { month: "short", day: "numeric" })}` : "Due today";
+          return el("li", { class: `checklist-row home-deadline home-followup${overdue ? " is-urgent" : ""}` },
+            el("a", { class: "home-followup-link", href: `/work/contacts/${encodeURIComponent(contact.id)}` },
+              el("span", { class: "home-deadline-title" },
+                el("span", {}, when),
+                el("strong", { class: "home-followup-name" }, contact.name),
+                [contact.role, contact.company].some(Boolean)
+                  ? el("span", { class: "home-deadline-meta" }, [contact.role, contact.company].filter(Boolean).join(" · "))
+                  : null,
+                contact.nextStep && !contact.nextStepDone ? el("span", { class: "home-deadline-meta" }, `Next: ${contact.nextStep}`) : null)));
+        })));
+  }
 
   async function renderSchoolDeadlines() {
     schoolCard.replaceChildren();
@@ -203,7 +275,7 @@ export async function render(root, { session, api }) {
   }
 
   renderLists();
-  await Promise.all([renderSchoolDeadlines(), remindersLoaded]);
+  await Promise.all([renderSchoolDeadlines(), renderFollowUps(), renderJobDates(), remindersLoaded]);
   root.append(
     el("p", { class: "section-heading" }, formatLocalDate(session.today.date)),
     el("h2", { class: "section-heading" }, "Every day"),
@@ -220,9 +292,11 @@ export async function render(root, { session, api }) {
     reminders.node,
     el("h2", { class: "section-heading" }, "Things I want to get done"),
     todoCard,
+    followUps,
     el("h2", { class: "section-heading" }, "School"),
     el("p", { class: "muted home-school-caption" }, "Next 2 weeks"),
-    schoolCard
+    schoolCard,
+    jobDates
   );
   return () => reminders.dispose();
 }

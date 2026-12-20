@@ -1,0 +1,149 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-19T15:00:00Z",
+  "profile": {
+    "name": "Sample Student",
+    "headline": "Computer Engineering student (sample data)",
+    "email": "sample.student@example.com",
+    "phone": "+1 416 555 0100",
+    "location": "Toronto, ON",
+    "links": [
+      { "label": "GitHub", "url": "https://github.com/sample-student" },
+      { "label": "Portfolio", "url": "https://sample-student.example.com" }
+    ]
+  },
+  "education": [
+    {
+      "id": "sample-u-beng",
+      "school": "Sample University",
+      "degree": "B.Eng.",
+      "field": "Computer Engineering",
+      "location": "Toronto, ON",
+      "start": "2025-09",
+      "end": "2029-05",
+      "endIsExpected": true,
+      "gpa": "3.7/4.0",
+      "courses": ["Data Structures and Algorithms", "Digital Systems", "Software Design", "Calculus II", "Linear Algebra"],
+      "highlights": [
+        { "id": "sample-u-deans-list", "text": "Dean's honour list, 2025–26" },
+        { "id": "sample-u-robotics-club", "text": "Software lead for the 12-person robotics club, which placed 3rd of 40 teams at a provincial competition" }
+      ]
+    }
+  ],
+  "experience": [
+    {
+      "id": "maple-intern-2026",
+      "organization": "Maple Robotics (sample)",
+      "title": "Software Developer Intern",
+      "location": "Toronto, ON",
+      "type": "internship",
+      "start": "2026-05",
+      "end": "2026-08",
+      "skills": ["Python", "PostgreSQL", "Docker", "Git"],
+      "bullets": [
+        { "id": "maple-etl", "text": "Built a Python ETL job that cut the weekly fleet report from 2 hours to 10 minutes", "skills": ["Python", "PostgreSQL"] },
+        { "id": "maple-tests", "text": "Added 140 unit tests to the telemetry service, raising coverage from 52% to 81%", "skills": ["Python"] },
+        { "id": "maple-docker", "text": "Moved three internal tools into Docker containers so new developers could run them in one command", "skills": ["Docker"] },
+        { "id": "maple-review", "text": "Reviewed pull requests with two senior engineers every week and wrote the team's Git workflow guide", "skills": ["Git"] }
+      ]
+    },
+    {
+      "id": "library-tech-2025",
+      "organization": "City Library (sample)",
+      "title": "Technology Help Desk Volunteer",
+      "location": "Toronto, ON",
+      "type": "volunteer",
+      "start": "2024-09",
+      "end": "2025-06",
+      "skills": ["Customer support"],
+      "bullets": [
+        { "id": "library-help", "text": "Helped about 15 visitors a week set up email, phones and library apps", "skills": ["Customer support"] },
+        { "id": "library-guide", "text": "Wrote a one-page guide to the e-book app that staff now hand out at the desk", "skills": [] }
+      ]
+    },
+    {
+      "id": "grocer-2024",
+      "organization": "Corner Grocer (sample)",
+      "title": "Cashier",
+      "location": "Toronto, ON",
+      "type": "job",
+      "start": "2023-06",
+      "end": "2024-08",
+      "skills": ["Customer support"],
+      "bullets": [
+        { "id": "grocer-cash", "text": "Handled cash and card payments for 200+ customers per shift with no till errors", "skills": [] },
+        { "id": "grocer-train", "text": "Trained 4 new cashiers on the point-of-sale system", "skills": ["Customer support"] }
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "id": "personal-hub",
+      "name": "Personal Hub",
+      "role": "Solo developer",
+      "url": "https://hub.example.com",
+      "repoUrl": "https://github.com/sample-student/hub",
+      "start": "2026-10",
+      "end": null,
+      "summary": "Installable web app for school deadlines, workouts, cooking and job search",
+      "skills": ["JavaScript", "Node.js", "Express", "PostgreSQL", "Google Sheets API"],
+      "bullets": [
+        { "id": "hub-pwa", "text": "Built an installable PWA with Node.js, Express and PostgreSQL, used daily since October 2026", "skills": ["Node.js", "Express", "PostgreSQL"] },
+        { "id": "hub-sheets", "text": "Wrote a two-way sync with a Google Sheet that matches rows by ID and never deletes them", "skills": ["Google Sheets API", "JavaScript"] },
+        { "id": "hub-tests", "text": "Covered the app with 190 automated tests that run without a database", "skills": ["JavaScript"] }
+      ]
+    },
+    {
+      "id": "line-follower",
+      "name": "Line-following Robot",
+      "role": "Team of 3",
+      "url": null,
+      "repoUrl": "https://github.com/sample-student/line-follower",
+      "start": "2025-10",
+      "end": "2025-12",
+      "summary": "Arduino robot that follows a taped track using five infrared sensors",
+      "skills": ["C++", "Arduino"],
+      "bullets": [
+        { "id": "line-pid", "text": "Tuned a PID controller in C++ that finished the 20 m course in 41 seconds, fastest in the class", "skills": ["C++", "Arduino"] },
+        { "id": "line-sensors", "text": "Designed the sensor bar and wiring for five infrared sensors", "skills": ["Arduino"] }
+      ]
+    },
+    {
+      "id": "study-planner",
+      "name": "Study Planner",
+      "role": "Solo developer",
+      "url": null,
+      "repoUrl": "https://github.com/sample-student/study-planner",
+      "start": "2025-01",
+      "end": "2025-04",
+      "summary": "React app that turns course syllabi into a weekly study schedule",
+      "skills": ["React", "TypeScript"],
+      "bullets": [
+        { "id": "planner-react", "text": "Built the interface in React and TypeScript with a drag-and-drop weekly calendar", "skills": ["React", "TypeScript"] },
+        { "id": "planner-users", "text": "Shared it with classmates; 30 students used it during the winter term", "skills": [] }
+      ]
+    }
+  ],
+  "skills": [
+    { "name": "Python", "category": "Languages" },
+    { "name": "JavaScript", "category": "Languages" },
+    { "name": "TypeScript", "category": "Languages" },
+    { "name": "C++", "category": "Languages" },
+    { "name": "SQL", "category": "Languages" },
+    { "name": "Node.js", "category": "Frameworks" },
+    { "name": "Express", "category": "Frameworks" },
+    { "name": "React", "category": "Frameworks" },
+    { "name": "PostgreSQL", "category": "Tools" },
+    { "name": "Docker", "category": "Tools" },
+    { "name": "Git", "category": "Tools" },
+    { "name": "Arduino", "category": "Tools" },
+    { "name": "Google Sheets API", "category": "Tools" },
+    { "name": "Customer support", "category": "Other" }
+  ],
+  "awards": [
+    { "id": "hackathon-2026", "name": "2nd place, beginner track", "issuer": "Sample Hackathon", "date": "2026-02", "description": "Built a bus-arrival display in 24 hours" }
+  ],
+  "certifications": [
+    { "id": "first-aid-2025", "name": "Standard First Aid", "issuer": "Sample Red Cross", "date": "2025-06", "url": null }
+  ]
+}

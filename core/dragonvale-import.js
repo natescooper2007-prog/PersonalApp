@@ -503,6 +503,7 @@ async function runImport({
 }
 
 module.exports = {
+  FIXES_PATH,
   applySectionFixes,
   compareWithSheet,
   linkWikiPages,

@@ -8,6 +8,16 @@ const { withTransaction } = require("../../core/courses");
 const { runImport } = require("../../core/dragonvale-import");
 const { wikiPageUrl, wikiSearchUrl } = require("../../core/dragonvale-wiki");
 const {
+  applyImport,
+  createChecklistSheets,
+  loadChecklistFixes,
+  loadState: loadChecklistState,
+  previewChecklist,
+  previewImport,
+  queueChecklistSync,
+  scheduleChecklistSync
+} = require("../../core/dragonvale-checklist");
+const {
   availabilityOf,
   availableNow,
   buildPathway,
@@ -57,8 +67,15 @@ const filterParam = (value) => (FILTERS.has(value) ? value : "all");
 const categoryParam = (value) => (CATEGORIES.has(value) ? value : null);
 
 // importOptions (tests): { sheetPath, fixesPath, pauseMs } for runImport.
-function createRouter({ database, fetchImpl, wikiBase, importOptions = {} } = {}) {
+// checklistSheets: the checklist Google Sheet's client; checklistOptions (tests):
+// { fixesPath, delayMs } for core/dragonvale-checklist.js.
+function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, checklistSheets = createChecklistSheets(), checklistOptions = {} } = {}) {
   const router = express.Router();
+  const checklistFixes = () => loadChecklistFixes(checklistOptions.fixesPath);
+  // After owned dragons change: a debounced sync (skipped until the first one is confirmed).
+  const ownedChanged = (db, req) => scheduleChecklistSync({
+    database: db, sheets: checklistSheets, userId: req.user.id, fixes: checklistFixes(), delayMs: checklistOptions.delayMs
+  });
   // Shared facts, reloaded only after an import (by this server or `npm run dv:import`).
   let cache = { version: null, world: null };
   let refreshing = false;
@@ -318,6 +335,7 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {} } = {}
     } else {
       await db.query("DELETE FROM dv_owned WHERE user_id = $1 AND dragon_id = $2", [req.user.id, dragon.id]);
     }
+    ownedChanged(db, req);
     res.json({ id: dragon.id, owned: req.body.owned });
   }));
 
@@ -483,6 +501,7 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {} } = {}
       }
       return rows.length;
     });
+    if (moved) ownedChanged(db, req);
     res.json({ moved });
   }));
 
@@ -505,6 +524,7 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {} } = {}
         await client.query("DELETE FROM dv_owned WHERE user_id = $1 AND dragon_id = $2", [req.user.id, rows[0].dragon_id]);
       }
     });
+    ownedChanged(db, req);
     res.json(await breedingList(db, req));
   }));
 
@@ -623,6 +643,48 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {} } = {}
       [req.user.id, eventId, custom]
     );
     res.json({ event: eventInfo(await loadEvent(db, req.user.id)) });
+  }));
+
+  // ---- Checklist sheet (column A of DRAGONVALE_SHEET_ID) ----
+
+  router.get("/checklist", route(async (req, res, db) => {
+    const state = await loadChecklistState(db, req.user.id);
+    res.json({
+      configured: checklistSheets.configured,
+      sheetUrl: checklistSheets.configured ? `https://docs.google.com/spreadsheets/d/${encodeURIComponent(checklistSheets.spreadsheetId)}/edit` : null,
+      confirmedAt: state?.confirmed_at || null,
+      importedAt: state?.imported_at || null,
+      lastSyncAt: state?.last_sync_at || null,
+      lastError: state?.last_error || null,
+      lastResult: state?.last_result || null
+    });
+  }));
+
+  // Dry run: what a sync would write. Writes nothing.
+  router.post("/checklist/preview", route(async (req, res, db) => {
+    res.json(await previewChecklist({ database: db, sheets: checklistSheets, userId: req.user.id, fixes: checklistFixes() }));
+  }));
+
+  // { confirm: true } applies the first sync after its preview; later syncs need nothing.
+  router.post("/checklist/sync", route(async (req, res, db) => {
+    res.json(await queueChecklistSync({
+      database: db, sheets: checklistSheets, userId: req.user.id, confirm: req.body?.confirm === true, fixes: checklistFixes()
+    }));
+  }));
+
+  router.post("/checklist/import/preview", route(async (req, res, db) => {
+    res.json(await previewImport({ database: db, sheets: checklistSheets, userId: req.user.id, fixes: checklistFixes() }));
+  }));
+
+  // { dragonIds } from the preview: those still ticked in the sheet become owned.
+  router.post("/checklist/import", route(async (req, res, db) => {
+    const ids = req.body?.dragonIds;
+    if (!Array.isArray(ids) || ids.length > 5000) throw httpError(400, "dragonIds must be a list.");
+    const result = await applyImport({
+      database: db, sheets: checklistSheets, userId: req.user.id, dragonIds: ids.map((id) => idParam(id)), fixes: checklistFixes()
+    });
+    if (result.added.length) ownedChanged(db, req);
+    res.json(result);
   }));
 
   router.post("/refresh", route(async (req, res, db) => {

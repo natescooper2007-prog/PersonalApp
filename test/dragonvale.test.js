@@ -129,7 +129,8 @@ async function setup(t) {
     database,
     fetchImpl: fakeFetch(wikiState),
     wikiBase: "https://wiki.example",
-    importOptions: { sheetPath, fixesPath, sectionFixesPath, pauseMs: 0 }
+    importOptions: { sheetPath, fixesPath, sectionFixesPath, pauseMs: 0 },
+    checklistSheets: { configured: false }
   }));
   app.use((error, _req, res, _next) => res.status(error.status || 500).json({ error: error.status < 500 ? error.message : String(error) }));
   const server = await new Promise((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });

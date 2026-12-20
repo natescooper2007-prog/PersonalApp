@@ -478,6 +478,15 @@ input[type="date"], input[type="datetime-local"], input[type="time"] {
 .home-deadline-title > strong { font-size: 0.82rem; }
 .home-deadline-meta { color: var(--text-muted); font-size: 0.82rem; }
 
+.home-followups[hidden] { display: none; }
+.home-jobs { margin-top: 14px; }
+.home-job-tick { display: grid; flex: none; place-items: center; width: 44px; height: 44px; margin-left: -11px; cursor: pointer; }
+.home-job-check { width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
+.home-followup-list { margin: 0 0 4px; padding: 0; list-style: none; }
+.home-followup-link { display: flex; align-items: center; min-height: 44px; flex: 1; min-width: 0; padding: 4px 0; color: var(--text); text-decoration: none; }
+.home-followup-name { font-size: 1rem; }
+.home-followup:not(.is-urgent) .home-deadline-title > span:first-of-type { color: #e5ae61; font-weight: 650; }
+
 .school-tabs { margin: 10px 0 14px; }
 
 .school-controls {

@@ -2,3 +2,7 @@
 node_modules/
 .DS_Store
 *.pdf
+
+# Google service account key files (the app reads the key from GOOGLE_SERVICE_ACCOUNT_JSON_BASE64)
+strategic-reef-*.json
+*-service-account*.json

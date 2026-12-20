@@ -442,6 +442,20 @@ nothing was ever imported, the sections are seeded from the sheet.
 - **Pathways:** the tree of what to breed, down to dragons you own or can buy for DragonCash
   (the 10 primaries), and **Add whole path**.
 - **Available now:** dragons you don't own that can be bred now, 50 at a time.
+- **Checklist sheet** (Event & settings, migration `023_dragonvale_sheet.sql`): ticks column A
+  ("1") of your DragonVale Event Checklist Google Sheet (`DRAGONVALE_SHEET_ID`, shared with the
+  service account as Editor) for each dragon you own and unticks it for the rest, on every tab
+  and row the dragon appears. Nothing else is written: not columns B–D, names, formulas or colours.
+  Dragons are read in blocks (a `1 | 2 | 3 | 4 | Name` header row, then rows with a plain
+  checkbox in A and a name in E, until the next row with text in A); Rift Grid is skipped. Names
+  match by exact name, the reviewed `"sheet"` names in `data/dragonvale-name-fixes.json`, the
+  import's name fixes, case and spacing, then a wiki alias only one dragon has; `"sheetIgnore"`
+  lists items with checkboxes (habitats, buildings). Anything else is reported, never guessed.
+  The first sync is a preview ("Will check N, uncheck M, unmatched K") and writes only after
+  **Apply**; after that, changes to owned dragons sync about 5 seconds after the last one, in one
+  `values.batchUpdate` of only the cells that change. **Import from sheet** previews dragons
+  ticked in column A that you don't own and marks them owned (it never un-owns). Rules in
+  `core/dragonvale-checklist.js`.
 
 Suggested pairs come from the wiki's hints (elements between the parents, required parents) and
 the dragons you own. A "Rift" element in a hint is treated as coming from breeding in the Rift,
@@ -458,6 +472,143 @@ Reminders due today or earlier show in the list (overdue ones in red); later one
 its next date (monthly reminders on the 31st land on the last day of shorter months).
 **Undo** shows for a few seconds after a tick. Tap a reminder to edit or delete it. There
 are no notifications yet; dates use your time zone like everything else.
+
+### Work: networking contacts
+
+More → **Work** (above Settings) → **Networking**. Contacts are kept in step with the
+"Networking contacts" tab of your Google Sheet (migration `018_work_contacts.sql`).
+
+1. Set `GOOGLE_SERVICE_ACCOUNT_JSON_BASE64` (the service account's JSON key,
+   base64-encoded: `base64 -i key.json | tr -d '\n'`) and `GOOGLE_SHEET_ID` (from the sheet's
+   URL). Share the sheet with the service account's email as **Editor**. The key stays on the
+   server and is never logged. `WORK_CONTACTS_TAB` and `WORK_COMPANIES_TAB` change the tab
+   names if you rename them.
+2. Open Work → **Google Sheet** → **Set up the sheet**. It shows what it will do first, then
+   adds **Next follow-up**, **Tags** and **App ID** columns at the right, changes the Stage
+   dropdown to Prospects / To reach out / In conversation / Done, and brings in every row.
+   The old stages map like this (the old value is kept as a tag where it would be lost):
+   Research first and Other lead → Prospects; LinkedIn Random Message → the bottom of
+   Prospects; To contact → To reach out; Intro email sent → To reach out ("waiting for
+   reply"); Talked to → In conversation while a next step is open, otherwise Done.
+
+How the sync works:
+- Columns are found by their header text, so they can be moved. Rows are matched by App ID
+  (a random ID), so sorting or inserting rows in the sheet is fine.
+- Changes in the app are saved, then written to the sheet in the background. The sheet is
+  read when you open Networking (if the last sync is over 2 minutes old) and on **Sync now**.
+  If a cell changed in the sheet since the last sync, the sheet wins.
+- Rows are never deleted. A contact added in the app goes into the first empty row after the
+  last contact (a row is added at the end if the tab is full). A contact whose row is gone
+  stays in the app, marked "Not in the sheet anymore".
+- "Organization / role" is written "Role, Company", and the company also goes in "Linked
+  company". "LinkedIn / contact" holds the LinkedIn link and email, one per line.
+- The interaction log lives in the app and is copied into "What we talked about", newest
+  first (`2026-12-19 · Coffee chat · note`). Text typed into that cell by hand is kept as
+  a "From the sheet" entry. Adding an entry updates "Date contacted".
+
+In the app: the stages are a switch with counts on a phone and a four-column board from
+900px wide. One tap moves a contact to the next stage (**Move** for any stage, with Undo);
+drag by the handle to reorder, or to another column on the board. Search covers names,
+companies, roles, notes, tags and the log; filter by company and tag. A contact's page has
+the stage, next follow-up (with In 3 days / 1 week / 2 weeks), next step, the log and the
+details. Follow-ups due today or overdue show on Home under **Follow-ups**, overdue in red.
+
+### Work: job applications
+
+More → **Work** → **Applications** (migration `019_work_applications.sql`).
+
+- **Add**: paste a posting link or the job description. The page's own job data (JobPosting
+  markup) fills what it can, and Claude (`ANTHROPIC_API_KEY`) reads the text for the rest:
+  company, role, location, work mode, salary if listed and the closing date. Fields Claude
+  filled are marked in amber. Nothing is saved until you press **Save application**. Only
+  public web pages are fetched (no private or local addresses, 3 redirects, 2 MB); sites that
+  need a sign-in (LinkedIn, Workday) can't be read, so paste the description instead.
+- **Statuses**: Saved, Applied, Online assessment, Interview, Offer, Rejected, No response.
+  **Pipeline** shows status chips with counts on a phone and a board from 900px wide;
+  **Recent** lists everything by latest activity. One tap moves to the next status
+  (**Status** for any status), with Undo. Search and filter by company.
+- An application has dates (applications close, interview, online assessment, other, with an
+  optional time), linked contacts from Networking (referred me, recruiter, interviewer,
+  other), notes and a history of every status change, the job description and details.
+  Linked applications also show on the contact's page.
+- **Home** shows application dates in the next 2 weeks under **Job applications**, red within
+  2 days; tick one to mark it done. Rejected applications are left out.
+- **No response**: Applied and Online assessment applications with no update for 30 days
+  become No response (checked when the list or Home loads, in your time zone), unless a date
+  is still ahead. Change the days, or turn it off, in Work → **Settings**.
+- **The sheet**: applications sync both ways with the **Applications** tab (`WORK_APPLICATIONS_TAB`;
+  created with bold frozen headings, column widths and Status / Work mode dropdowns if it's missing).
+  - A row you type there with a Company and Role becomes an application and gets an App ID. Its
+    history starts on its Date applied, so No response counts from then.
+  - A cell changed in the sheet since the last sync wins; otherwise the app's value is written. A
+    value the app can't use (a Status that isn't in the list, a date like "soon") is put back and
+    listed under "rows in the sheet need a look" on Applications.
+  - Next date, Contacts and Last activity are filled in by the app. Text typed there is moved into
+    Notes; names in Contacts that match a Networking contact are linked instead.
+  - Rows are never deleted. An application deleted in the app keeps its row as "Deleted in app". A
+    row deleted in the sheet leaves the application in the app, marked "Not in the sheet", until
+    **Put back in the sheet**.
+  - The tab is read when Applications opens (if the last read is over 2 minutes old), every 10
+    minutes on the server, and on **Sync now**; changes in the app are written within seconds.
+
+### Work: accounts
+
+More → **Work** → **Accounts** (migration `020_work_accounts.sql`) keeps the logins you make
+to apply: site, link, username or email, password, notes and the application it was for
+(**Save login** on an application fills those in).
+
+- The password is encrypted with `TOKEN_ENCRYPTION_KEY` (the same key as the Google tokens).
+  Lists never include it: **Show** (for 30 seconds) and **Copy** ask the server for that one
+  password. After a copy, the clipboard is cleared 30 seconds later if it still holds it.
+  **Generate** fills in a strong 20-character password. Editing keeps the saved password
+  unless you type a new one or tick **Remove the saved password**.
+- If `TOKEN_ENCRYPTION_KEY` changes, saved passwords can no longer be read, so keep it fixed.
+  Without the key, sites and usernames still save but passwords can't.
+- The sheet gets an **Accounts** tab (`WORK_ACCOUNTS_TAB`): Site, Username / email, Link,
+  Application, Notes, Password ("In the app" or "No password saved", never the password) and
+  App ID. It's a one-way copy from the app (edits typed there are replaced), and rows are never deleted.
+
+### Work: tailored resume
+
+More → **Work** → **Make resume**, or **Tailor resume** on an application (migration
+`021_work_resumes.sql`). Paste a job description (an application's fills in), press
+**Pick what fits**, check and edit, then **Make PDF**.
+
+- **Only facts from your portfolio.** Claude only picks items and bullets by their IDs and may
+  reword bullets. Names, employers, titles, dates, school, GPA and links are filled in by the
+  server from the portfolio. A reworded bullet must point to a real bullet of that item;
+  one that adds a number the source doesn't have is put back to your wording; a tech term
+  that isn't in that item's own data is flagged in amber ("Check: Kubernetes"). Skills must be
+  spelled as in your skills list. Claude doesn't get your email, phone or links.
+- **The editor**: tick sections, items, bullets, courses and skills on or off; drag the
+  handles (or use the arrow keys on them) to reorder; tap the pencil to edit a bullet (the
+  portfolio text is shown underneath, and your edits are marked "Edited by you"). Every
+  change is saved and checked on the server, which returns the printed preview and whether
+  it fits on one page; when it doesn't, it lists the least relevant bullets to turn off.
+- **The PDF**: made on the server with pdfkit. US Letter, one column, Helvetica, real
+  text with no tables or images, so applicant tracking systems can read it. It's never more than one page (the server
+  tightens spacing down to 10 pt first). It's stored with the resume, with the exact
+  portfolio data used, so **Download** later gives the same file. The file is named
+  `Name - Company - Role.pdf`.
+- Without Claude (`ANTHROPIC_API_KEY`), or if Claude fails, everything is included for you
+  to trim.
+
+**The portfolio API** (for the portfolio site): `GET {PORTFOLIO_API_URL}/api/resume` with
+`Authorization: Bearer {PORTFOLIO_API_KEY}`; reply `401` without a valid key, and keep the
+endpoint private. It returns JSON in the shape of `data/portfolio-sample.json`:
+`version` (1), `updatedAt`, `profile` {name, headline, email, phone, location, links
+[{label, url}]}, `education` [{id, school, degree, field, location, start, end,
+endIsExpected, gpa, courses [], highlights [{id, text}]}], `experience` [{id, organization,
+title, location, type (job | internship | volunteer | club | research), start, end, skills [],
+bullets [{id, text, skills []}]}], `projects` [{id, name, role, url, repoUrl, start, end,
+summary, skills [], bullets [...]}], `skills` [{name, category}], `awards` and
+`certifications` [{id, name, issuer, date, description | url}]. Rules: every `id` is a
+stable, unique slug (saved resumes refer to it); dates are `YYYY-MM` and `end: null` means
+Present; lists may be empty and optional fields `null`; every skill named in an item or
+bullet is also in the top-level `skills`; bullet text is the full true statement with real
+numbers. The hub fetches it fresh for each new resume (10 s timeout, 1 MB cap, no
+redirects) and lists every field that doesn't match instead of guessing. Until
+`PORTFOLIO_API_URL` is set it reads `data/portfolio-sample.json` (made-up content).
 
 ### 5. Apply migrations
 

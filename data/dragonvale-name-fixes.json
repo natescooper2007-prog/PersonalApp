@@ -10,5 +10,28 @@
     "Seventh Snowflake": "Snowflake 7",
     "Icearade": "Icecarade",
     "Saccahrine": "Saccharine"
-  }
+  },
+  "_comment_sheet": "Checklist sheet (DRAGONVALE_SHEET_ID): \"sheet\" maps a name in the sheet's Name column to a dragon name (reviewed only); \"sheetIgnore\" lists checkbox rows that are items, not dragons, so they are neither written nor reported. Any other name that matches no dragon is reported and left alone.",
+  "sheet": {},
+  "sheetIgnore": [
+    "Coven Hut",
+    "Dragonsai Bush",
+    "Eerie Cemetery",
+    "Goody's Sugar Shack",
+    "Goody's Treatery",
+    "Large Omnitat",
+    "Large Valedrasil",
+    "Monument of Epics",
+    "Mrs. Murphy's School of Spellwork and Sorcery",
+    "Omnitat",
+    "Ornamental Habitat",
+    "Prismatic Pantheon",
+    "Relic of Epics",
+    "Star Generator",
+    "The Dark Manor",
+    "Tower Treat Garden",
+    "Toy Chest",
+    "Weather Station",
+    "Wonderland Habitat"
+  ]
 }

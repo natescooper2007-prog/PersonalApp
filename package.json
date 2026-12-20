@@ -23,6 +23,7 @@
     "googleapis": "^191.0.0",
     "node-ical": "^0.25.6",
     "pdfjs-dist": "4.8.69",
+    "pdfkit": "^0.21.0",
     "pg": "^8.23.1"
   },
   "devDependencies": {
