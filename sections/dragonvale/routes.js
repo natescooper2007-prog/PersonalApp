@@ -5,8 +5,9 @@
 // list, and for Pathways and Available now (which exist to show them).
 const express = require("express");
 const { withTransaction } = require("../../core/courses");
-const { runImport } = require("../../core/dragonvale-import");
-const { wikiPageUrl, wikiSearchUrl } = require("../../core/dragonvale-wiki");
+const { loadNameFixes, runImport } = require("../../core/dragonvale-import");
+const { WikiError, findWikiDragon, wikiPageUrl, wikiSearchUrl } = require("../../core/dragonvale-wiki");
+const { TRAITS, canHaveTrait, classify, possibleTraits, riftBoard } = require("../../core/dragonvale-rift");
 const {
   applyImport,
   createChecklistSheets,
@@ -24,6 +25,7 @@ const {
   childrenOf,
   describeHint,
   isBuyable,
+  isRiftOnly,
   pathwaySteps,
   riftGroups,
   suggestPair
@@ -34,7 +36,9 @@ const CHILDREN_LIMIT = 100;
 const SEARCH_LIMIT = 60;
 const REFRESH_GAP_MS = 5 * 60 * 1000;
 const RECENT_MOVE_HOURS = 24;
-const FILTERS = new Set(["all", "owned", "missing"]);
+const FILTERS = new Set(["all", "owned", "missing", "favorites"]);
+const WIKI_MISS_MS = 10 * 60 * 1000;
+const MAX_RIFT_ROWS = 2000;
 const CATEGORIES = new Set(["elemental", "epic", "special"]);
 
 function httpError(status, message) {
@@ -84,7 +88,7 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
     const { rows } = await db.query("SELECT COALESCE(MAX(id), 0)::text AS version FROM dv_import_runs WHERE status = 'ok'");
     if (cache.world && cache.version === rows[0].version) return cache.world;
     const [dragons, hints] = await Promise.all([
-      db.query(`SELECT id::text AS id, name, wiki_order, rarity, elements, is_limited, buy_currency, in_wiki, wiki_title, alias
+      db.query(`SELECT id::text AS id, name, wiki_order, rarity, elements, is_limited, buy_currency, in_wiki, wiki_title, alias, traits
                 FROM dv_dragons`),
       db.query(`SELECT dragon_id::text AS dragon_id, required_dragons, required_elements, both_parents_elements, minimum_elements,
                   any_pair, required_traits, required_dragon_traits, rift_alignment, required_cave, required_clone_cave,
@@ -126,13 +130,15 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
   }
 
   async function loadPlayer(db, req) {
-    const [owned, limited, event] = await Promise.all([
+    const [owned, limited, event, favorites] = await Promise.all([
       db.query("SELECT dragon_id::text AS id FROM dv_owned WHERE user_id = $1", [req.user.id]),
       db.query("SELECT dragon_id::text AS id, to_char(ends_on, 'YYYY-MM-DD') AS ends_on FROM dv_limited"),
-      loadEvent(db, req.user.id)
+      loadEvent(db, req.user.id),
+      db.query("SELECT dragon_id::text AS id FROM dv_favorites WHERE user_id = $1", [req.user.id])
     ]);
     return {
       owned: new Set(owned.rows.map((row) => row.id)),
+      favorites: new Set(favorites.rows.map((row) => row.id)),
       limited: new Map(limited.rows.map((row) => [row.id, row.ends_on])),
       event,
       today: req.today().date
@@ -146,8 +152,13 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
     name: dragon.name,
     elements: dragon.elements,
     owned: player.owned.has(dragon.id),
+    favorite: player.favorites.has(dragon.id),
     availability: availabilityInfo(availabilityOf(dragon, player))
   });
+
+  // Favorites first, keeping the list's own order otherwise.
+  const favoritesFirst = (items, isFavorite = (item) => item.favorite) =>
+    items.map((item, index) => [item, index]).sort(([a, i], [b, j]) => Number(isFavorite(b)) - Number(isFavorite(a)) || i - j).map(([item]) => item);
 
   function findDragon(world, rawId) {
     const dragon = world.dragons.get(idParam(rawId));
@@ -243,7 +254,8 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
       db.query("SELECT dragon_id::text AS id FROM dv_section_dragons WHERE section_id = $1 ORDER BY position", [sectionId])
     ]);
     const all = members.rows.map((row) => world.dragons.get(row.id)).filter(Boolean).sort(byName).map((dragon) => brief(dragon, player));
-    const dragons = all.filter((dragon) => filter === "all" || (filter === "owned") === dragon.owned);
+    const dragons = favoritesFirst(all.filter((dragon) => filter === "all" ||
+      (filter === "favorites" ? dragon.favorite : (filter === "owned") === dragon.owned)));
     res.json({
       section: { ...section.rows[0], total: all.length, owned: all.filter((dragon) => dragon.owned).length },
       filter,
@@ -256,7 +268,8 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
     const q = String(req.query.q || "").replace(/\s+/g, " ").trim().slice(0, 60);
     const filter = filterParam(req.query.filter);
     const category = categoryParam(req.query.category);
-    if (!q) return res.json({ q, dragons: [] });
+    // No search text: nothing, except Favorites (then every favorite).
+    if (!q && filter !== "favorites") return res.json({ q, dragons: [] });
     const pattern = `%${q.toLowerCase().replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
     const { rows } = await db.query(
       `SELECT d.id::text AS id, array_agg(s.name ORDER BY s.position) AS sections
@@ -265,7 +278,8 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
        JOIN dv_sections s ON s.id = sd.section_id
        LEFT JOIN dv_owned o ON o.dragon_id = d.id AND o.user_id = $2
        WHERE lower(d.name) LIKE $1
-         AND ($3 = 'all' OR ($3 = 'owned') = (o.dragon_id IS NOT NULL))
+         AND ($3 = 'all' OR ($3 = 'favorites' AND EXISTS (SELECT 1 FROM dv_favorites f WHERE f.user_id = $2 AND f.dragon_id = d.id))
+              OR ($3 IN ('owned', 'missing') AND ($3 = 'owned') = (o.dragon_id IS NOT NULL)))
          AND ($4::text IS NULL OR EXISTS (
            SELECT 1 FROM dv_section_dragons sd2 JOIN dv_sections s2 ON s2.id = sd2.section_id
            WHERE sd2.dragon_id = d.id AND s2.category = $4))
@@ -277,7 +291,7 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
     const [world, player] = await Promise.all([loadWorld(db), loadPlayer(db, req)]);
     res.json({
       q,
-      dragons: rows.map((row) => ({ ...brief(world.dragons.get(row.id), player), sections: row.sections }))
+      dragons: favoritesFirst(rows.map((row) => ({ ...brief(world.dragons.get(row.id), player), sections: row.sections })))
     });
   }));
 
@@ -321,6 +335,7 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
         onList: entry.rows[0]?.id || null
       },
       combo: comboFor(dragon, world, player),
+      rift: await riftDetail(db, req, world, player, dragon),
       event: eventInfo(player.event),
       nav
     });
@@ -370,10 +385,11 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
         pathStep: row.path_step,
         gotIt: row.got_it,
         owned: player.owned.has(dragon.id),
+        favorite: player.favorites.has(dragon.id),
         lines: describeHint(world.hints.get(dragon.id)).lines
       };
     };
-    const rows = open.rows.filter((row) => world.dragons.has(row.dragon_id)).map(entry);
+    const rows = favoritesFirst(open.rows.filter((row) => world.dragons.has(row.dragon_id)).map(entry));
     return {
       event: eventInfo(player.event),
       eventCombos: current ? rows.filter((row) => row.kind === "event" && row.eventName === current) : [],
@@ -530,11 +546,261 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
 
   // ---- Rift, pathways, available now ----
 
+  // ---- Rift: your rift dragons (with traits), the board, Got it, favorites ----
+
+  // Your rift dragons with their world dragon objects (for core/dragonvale-rift.js).
+  async function loadInventory(db, userId, world) {
+    const { rows } = await db.query(
+      "SELECT id::text AS id, dragon_id::text AS dragon_id, trait, count FROM dv_rift_dragons WHERE user_id = $1",
+      [userId]
+    );
+    return rows.filter((row) => world.dragons.has(row.dragon_id))
+      .map((row) => ({ id: row.id, dragon: world.dragons.get(row.dragon_id), trait: row.trait, count: row.count }))
+      .sort((a, b) => byName(a.dragon, b.dragon) || String(a.trait || "").localeCompare(String(b.trait || "")));
+  }
+
+  const inventoryJson = (entry) => ({
+    id: entry.id,
+    dragon: { id: entry.dragon.id, name: entry.dragon.name, elements: entry.dragon.elements },
+    trait: entry.trait,
+    count: entry.count,
+    traits: possibleTraits(entry.dragon)
+  });
+
+  // The detail page: what it needs in the Rift and which of yours fit; and how many you have there.
+  async function riftDetail(db, req, world, player, dragon) {
+    const inventory = await loadInventory(db, req.user.id, world);
+    const hint = world.hints.get(dragon.id);
+    const riftOnly = isRiftOnly(dragon, hint);
+    const needsTraits = Boolean(hint && (hint.required_traits.length || hint.required_dragon_traits.length));
+    return {
+      traits: possibleTraits(dragon),
+      inRift: inventory.filter((entry) => entry.dragon.id === dragon.id).map((entry) => ({ id: entry.id, trait: entry.trait, count: entry.count })),
+      card: riftOnly || needsTraits ? classify(dragon, world, inventory, player) : null
+    };
+  }
+
+  // A typed name -> a dragon in the database: the name, the reviewed name fixes,
+  // "X Dragon", or an alias only one dragon has. -> dragon or null.
+  function resolveName(world, raw) {
+    const name = String(raw || "").replace(/\s+/g, " ").trim();
+    const key = name.toLowerCase();
+    if (!key) return null;
+    const byLower = new Map([...world.dragons.values()].map((dragon) => [dragon.name.toLowerCase(), dragon]));
+    const fixes = loadNameFixes(importOptions.fixesPath);
+    const fixed = [...fixes].find(([from]) => from.toLowerCase() === key)?.[1];
+    const direct = byLower.get(key) || (fixed && byLower.get(fixed.toLowerCase())) || byLower.get(key.replace(/ dragon$/, ""));
+    if (direct) return direct;
+    const aliased = [...world.dragons.values()].filter((dragon) => dragon.alias && dragon.alias.toLowerCase() === key);
+    return aliased.length === 1 ? aliased[0] : null;
+  }
+
+  // A name the database doesn't have: look for it in the wiki's dragon list; if it's
+  // there, import the wiki (so its facts and hints come in too). Otherwise: unable to save.
+  const wikiMisses = new Map();
+  async function dragonFromName(db, raw) {
+    let world = await loadWorld(db);
+    const found = resolveName(world, raw);
+    if (found) return found;
+    const name = String(raw || "").replace(/\s+/g, " ").trim();
+    if (!name) throw httpError(400, "Type a dragon's name.");
+    if (name.length > 120) throw httpError(400, "A dragon name can be up to 120 characters.");
+    const key = name.toLowerCase();
+    const missedAt = wikiMisses.get(key);
+    if (missedAt && Date.now() - missedAt < WIKI_MISS_MS) throw httpError(404, `Unable to save: the DragonVale wiki has no dragon called “${name}”.`);
+    let wikiName;
+    try {
+      wikiName = await findWikiDragon(name, { fetchImpl, base: wikiBase });
+    } catch (error) {
+      if (error instanceof WikiError) throw httpError(424, `Unable to save: the DragonVale wiki couldn't be reached to look up “${name}”. Try again in a minute.`);
+      throw error;
+    }
+    if (!wikiName) {
+      wikiMisses.set(key, Date.now());
+      throw httpError(404, `Unable to save: the DragonVale wiki has no dragon called “${name}”.`);
+    }
+    if (refreshing) throw httpError(409, "A wiki refresh is running. Try again when it's done.");
+    refreshing = true;
+    try {
+      const result = await runImport({ ...importOptions, database: db, fetchImpl, base: wikiBase });
+      cache = { version: null, world: null };
+      if (!result.ok) throw httpError(424, `Unable to save: ${wikiName} is on the wiki, but importing it failed (${result.error}).`);
+    } finally {
+      refreshing = false;
+    }
+    world = await loadWorld(db);
+    const imported = resolveName(world, wikiName);
+    if (!imported) throw httpError(424, `Unable to save: ${wikiName} is on the wiki, but it didn't come in with the import.`);
+    return imported;
+  }
+
+  function traitParam(value, dragon, { required = false } = {}) {
+    const traits = possibleTraits(dragon);
+    if (value === undefined || value === null || value === "" || value === "none") {
+      if (required && traits.length === 1) return traits[0];
+      if (required && traits.length) throw httpError(400, `Pick the trait your ${dragon.name} came out with.`);
+      return null;
+    }
+    if (!TRAITS.includes(value)) throw httpError(400, "That isn't a trait.");
+    if (!canHaveTrait(dragon, value)) {
+      throw httpError(400, traits.length ? `${dragon.name} can't have the ${value} trait (it can have ${traits.length === TRAITS.length ? "any trait" : traits.join(", ")}).` : `${dragon.name} has no traits.`);
+    }
+    return value;
+  }
+
+  function countParam(value, fallback = 1) {
+    if (value === undefined) return fallback;
+    if (!Number.isInteger(value) || value < 1 || value > 999) throw httpError(400, "Count must be a whole number from 1 to 999.");
+    return value;
+  }
+
+  async function markOwned(db, req, dragonId) {
+    const { rowCount } = await db.query("INSERT INTO dv_owned (user_id, dragon_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [req.user.id, dragonId]);
+    if (rowCount) ownedChanged(db, req);
+    return rowCount > 0;
+  }
+
+  async function addToRift(db, userId, dragonId, trait, count) {
+    const { rows } = await db.query(
+      `INSERT INTO dv_rift_dragons (user_id, dragon_id, trait, count) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (user_id, dragon_id, COALESCE(trait, '')) DO UPDATE
+         SET count = LEAST(dv_rift_dragons.count + EXCLUDED.count, 999), updated_at = NOW()
+       RETURNING id::text AS id`,
+      [userId, dragonId, trait, count]
+    );
+    return rows[0].id;
+  }
+
   router.get("/rift", route(async (req, res, db) => {
     const [world, player] = await Promise.all([loadWorld(db), loadPlayer(db, req)]);
-    res.json({
-      groups: riftGroups(world).map((group) => ({ alignment: group.alignment, dragons: group.dragons.map((dragon) => brief(dragon, player)) }))
+    const inventory = await loadInventory(db, req.user.id, world);
+    res.json({ ...riftBoard(world, inventory, player), inventory: inventory.reduce((sum, entry) => sum + entry.count, 0) });
+  }));
+
+  router.get("/rift/mine", route(async (req, res, db) => {
+    const world = await loadWorld(db);
+    const inventory = await loadInventory(db, req.user.id, world);
+    res.json({ dragons: inventory.map(inventoryJson), traits: TRAITS });
+  }));
+
+  // A name typed on My rift dragons -> the dragon and the traits it can have (database only).
+  router.get("/rift/dragon", route(async (req, res, db) => {
+    const dragon = resolveName(await loadWorld(db), req.query.name);
+    if (!dragon) return res.json({ dragon: null });
+    return res.json({ dragon: { id: dragon.id, name: dragon.name, elements: dragon.elements, traits: possibleTraits(dragon) } });
+  }));
+
+  // { name | dragonId, trait (null = no trait), count }: adds to your Rift and marks it owned.
+  router.post("/rift/mine", route(async (req, res, db) => {
+    const body = req.body || {};
+    const dragon = body.dragonId !== undefined ? findDragon(await loadWorld(db), body.dragonId) : await dragonFromName(db, body.name);
+    const trait = traitParam(body.trait, dragon);
+    const count = countParam(body.count);
+    const total = await db.query("SELECT COUNT(*)::int AS n FROM dv_rift_dragons WHERE user_id = $1", [req.user.id]);
+    if (total.rows[0].n >= MAX_RIFT_ROWS) throw httpError(400, `Up to ${MAX_RIFT_ROWS} rift entries.`);
+    const id = await addToRift(db, req.user.id, dragon.id, trait, count);
+    await markOwned(db, req, dragon.id);
+    const world = await loadWorld(db);
+    const inventory = await loadInventory(db, req.user.id, world);
+    res.status(201).json({ added: { id, name: dragon.name, trait }, dragons: inventory.map(inventoryJson) });
+  }));
+
+  // { count?, trait? }: fix a count or a trait typed wrong (merges with a row that already has that trait).
+  router.patch("/rift/mine/:id", route(async (req, res, db) => {
+    const id = idParam(req.params.id, "Rift dragon");
+    const world = await loadWorld(db);
+    const { rows } = await db.query("SELECT dragon_id::text AS dragon_id, trait, count FROM dv_rift_dragons WHERE id = $1 AND user_id = $2", [id, req.user.id]);
+    if (!rows.length) throw httpError(404, "That rift dragon isn't in your list anymore.");
+    const dragon = findDragon(world, rows[0].dragon_id);
+    const count = countParam(req.body?.count, rows[0].count);
+    const trait = req.body?.trait === undefined ? rows[0].trait : traitParam(req.body.trait, dragon);
+    await withTransaction(db, async (client) => {
+      if (trait !== rows[0].trait) {
+        const same = await client.query(
+          "SELECT id FROM dv_rift_dragons WHERE user_id = $1 AND dragon_id = $2 AND COALESCE(trait, '') = COALESCE($3, '') AND id <> $4",
+          [req.user.id, dragon.id, trait, id]
+        );
+        if (same.rows.length) {
+          await client.query("UPDATE dv_rift_dragons SET count = LEAST(count + $2, 999), updated_at = NOW() WHERE id = $1", [same.rows[0].id, count]);
+          await client.query("DELETE FROM dv_rift_dragons WHERE id = $1 AND user_id = $2", [id, req.user.id]);
+          return;
+        }
+      }
+      await client.query("UPDATE dv_rift_dragons SET count = $3, trait = $4, updated_at = NOW() WHERE id = $1 AND user_id = $2", [id, req.user.id, count, trait]);
     });
+    const inventory = await loadInventory(db, req.user.id, await loadWorld(db));
+    res.json({ dragons: inventory.map(inventoryJson) });
+  }));
+
+  // Removing from your Rift never un-owns the dragon.
+  router.delete("/rift/mine/:id", route(async (req, res, db) => {
+    const id = idParam(req.params.id, "Rift dragon");
+    const { rowCount } = await db.query("DELETE FROM dv_rift_dragons WHERE id = $1 AND user_id = $2", [id, req.user.id]);
+    if (!rowCount) throw httpError(404, "That rift dragon isn't in your list anymore.");
+    const inventory = await loadInventory(db, req.user.id, await loadWorld(db));
+    res.json({ dragons: inventory.map(inventoryJson) });
+  }));
+
+  // { dragonId, trait }: bred it. Adds one to your Rift with that trait and marks it owned.
+  router.post("/rift/got", route(async (req, res, db) => {
+    const dragon = findDragon(await loadWorld(db), req.body?.dragonId);
+    const trait = traitParam(req.body?.trait, dragon, { required: true });
+    const wasOwned = (await db.query("SELECT 1 FROM dv_owned WHERE user_id = $1 AND dragon_id = $2", [req.user.id, dragon.id])).rows.length > 0;
+    const gotId = await withTransaction(db, async (client) => {
+      await addToRift(client, req.user.id, dragon.id, trait, 1);
+      await client.query("INSERT INTO dv_owned (user_id, dragon_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [req.user.id, dragon.id]);
+      const { rows } = await client.query(
+        "INSERT INTO dv_rift_got (user_id, dragon_id, trait, was_owned) VALUES ($1, $2, $3, $4) RETURNING id::text AS id",
+        [req.user.id, dragon.id, trait, wasOwned]
+      );
+      return rows[0].id;
+    });
+    if (!wasOwned) ownedChanged(db, req);
+    res.status(201).json({ gotId, name: dragon.name, trait });
+  }));
+
+  // Undo a Got it: one fewer in your Rift, and not owned unless it was before.
+  router.post("/rift/got/:id/undo", route(async (req, res, db) => {
+    const id = idParam(req.params.id, "Got it");
+    let unowned = false;
+    await withTransaction(db, async (client) => {
+      const { rows } = await client.query(
+        "SELECT dragon_id, trait, was_owned FROM dv_rift_got WHERE id = $1 AND user_id = $2 AND undone_at IS NULL FOR UPDATE",
+        [id, req.user.id]
+      );
+      if (!rows.length) throw httpError(404, "That can't be undone anymore.");
+      const got = rows[0];
+      const entry = await client.query(
+        "SELECT id, count FROM dv_rift_dragons WHERE user_id = $1 AND dragon_id = $2 AND COALESCE(trait, '') = COALESCE($3, '') FOR UPDATE",
+        [req.user.id, got.dragon_id, got.trait]
+      );
+      if (entry.rows.length && entry.rows[0].count > 1) {
+        await client.query("UPDATE dv_rift_dragons SET count = count - 1, updated_at = NOW() WHERE id = $1", [entry.rows[0].id]);
+      } else if (entry.rows.length) {
+        await client.query("DELETE FROM dv_rift_dragons WHERE id = $1", [entry.rows[0].id]);
+      }
+      if (!got.was_owned) {
+        const left = await client.query("SELECT 1 FROM dv_rift_dragons WHERE user_id = $1 AND dragon_id = $2", [req.user.id, got.dragon_id]);
+        if (!left.rows.length) {
+          await client.query("DELETE FROM dv_owned WHERE user_id = $1 AND dragon_id = $2", [req.user.id, got.dragon_id]);
+          unowned = true;
+        }
+      }
+      await client.query("UPDATE dv_rift_got SET undone_at = NOW() WHERE id = $1", [id]);
+    });
+    if (unowned) ownedChanged(db, req);
+    res.json({ ok: true });
+  }));
+
+  router.put("/favorites/:id", route(async (req, res, db) => {
+    const dragon = findDragon(await loadWorld(db), req.params.id);
+    if (typeof req.body?.favorite !== "boolean") throw httpError(400, "favorite must be true or false.");
+    if (req.body.favorite) {
+      await db.query("INSERT INTO dv_favorites (user_id, dragon_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [req.user.id, dragon.id]);
+    } else {
+      await db.query("DELETE FROM dv_favorites WHERE user_id = $1 AND dragon_id = $2", [req.user.id, dragon.id]);
+    }
+    res.json({ id: dragon.id, favorite: req.body.favorite });
   }));
 
   async function pathwayFor(db, req) {
@@ -584,7 +850,11 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
     const [world, player] = await Promise.all([loadWorld(db), loadPlayer(db, req)]);
     const q = String(req.query.q || "").trim().toLowerCase().slice(0, 60);
     const page = Math.max(1, Math.min(1000, Number.parseInt(req.query.page, 10) || 1));
-    const all = availableNow(world, player).filter((item) => !q || item.dragon.name.toLowerCase().includes(q));
+    const onlyFavorites = req.query.favorites === "1";
+    const all = favoritesFirst(
+      availableNow(world, player).filter((item) => (!q || item.dragon.name.toLowerCase().includes(q)) && (!onlyFavorites || player.favorites.has(item.dragon.id))),
+      (item) => player.favorites.has(item.dragon.id)
+    );
     const open = await db.query("SELECT dragon_id::text AS id FROM dv_breeding_list WHERE user_id = $1 AND moved_at IS NULL", [req.user.id]);
     const onList = new Set(open.rows.map((row) => row.id));
     res.json({

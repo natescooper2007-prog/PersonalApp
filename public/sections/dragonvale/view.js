@@ -2,7 +2,7 @@
 //   /dragonvale                      home tiles
 //   /dragonvale/dragonarium[/<id>]   sections, search, one section's dragons
 //   /dragonvale/dragon/<id>          a dragon (?section=<id> adds Prev / Next)
-//   /dragonvale/breeding | /rift | /pathways[/<id>] | /available | /settings
+//   /dragonvale/breeding | /rift | /rift/mine | /pathways[/<id>] | /available | /settings
 import { loadStylesheet } from "./common.js";
 
 const PAGES = [
@@ -12,6 +12,7 @@ const PAGES = [
   [/^\/dragon\/(\d+)$/, () => import("./detail.js")],
   [/^\/breeding$/, () => import("./breeding.js")],
   [/^\/rift$/, () => import("./rift.js")],
+  [/^\/rift\/mine$/, () => import("./rift-mine.js")],
   [/^\/pathways$/, () => import("./pathways.js")],
   [/^\/pathways\/(\d+)$/, () => import("./pathways.js")],
   [/^\/available$/, () => import("./available.js")],

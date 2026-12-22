@@ -45,6 +45,7 @@ export async function render(root, { api }) {
           data.applications.upcoming ? `${plural(data.applications.upcoming, "date")} this week` : null].filter(Boolean).join(" · "),
         urgent: data.applications.upcoming > 0
       }),
+      tile({ href: `${BASE}/notes`, iconName: "edit", title: "Notes", detail: data.notes ? `Main note and ${plural(data.notes, "person", "people")}` : "Questions to ask, people you met" }),
       tile({ href: `${BASE}/resumes`, iconName: "note", title: "Make resume", detail: "One page, tailored to a job" }),
       tile({ href: `${BASE}/accounts`, iconName: "lock", title: "Accounts", detail: "Logins for job sites" }),
       tile({ href: `${BASE}/settings`, iconName: "settings", title: "Settings", detail: "No response, Applications tab" }),

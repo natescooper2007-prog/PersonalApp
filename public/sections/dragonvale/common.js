@@ -166,3 +166,72 @@ export function dragonNameInput(api, { label, placeholder, name }) {
   });
   return { input, node: el("span", { class: "dv-name-input" }, input, list) };
 }
+
+// Star that marks a dragon a favorite (pinned to the top of every list).
+// `dragon` needs { id, name, favorite }; it's updated in place.
+export function starButton(api, dragon, { toast = null, onChange = () => {}, className = "" } = {}) {
+  const button = el("button", { type: "button", class: `dv-star ${className}` }, icon("star"));
+  const paint = () => {
+    button.setAttribute("aria-pressed", String(Boolean(dragon.favorite)));
+    button.setAttribute("aria-label", dragon.favorite ? `${dragon.name}: favorite (tap to remove)` : `Make ${dragon.name} a favorite`);
+  };
+  paint();
+  button.addEventListener("click", async (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const before = Boolean(dragon.favorite);
+    dragon.favorite = !before;
+    paint();
+    try {
+      await api.put(`${API}/favorites/${dragon.id}`, { favorite: dragon.favorite });
+      toast?.show(dragon.favorite ? `${dragon.name} is a favorite.` : `${dragon.name} is no longer a favorite.`, { ms: 2500 });
+      onChange(dragon.favorite);
+    } catch (error) {
+      dragon.favorite = before;
+      paint();
+      toast?.show(error.message, { error: true });
+    }
+  });
+  return button;
+}
+
+// Remembered across visits (filters you set on the Rift page).
+export const keep = {
+  get(key, fallback) {
+    try { return localStorage.getItem(`dv.${key}`) ?? fallback; } catch { return fallback; }
+  },
+  set(key, value) {
+    try { localStorage.setItem(`dv.${key}`, value); } catch { /* private mode */ }
+  }
+};
+
+// Back restores where you were: the scroll position is saved on this history
+// entry when you follow a link out of `node`, and read again on a Back.
+export function rememberScroll(node) {
+  node.addEventListener("click", (event) => {
+    if (event.target.closest("a[href]")) history.replaceState({ ...(history.state || {}), dvScroll: window.scrollY }, "");
+  });
+  return () => {
+    const y = history.state?.dvScroll;
+    if (y) requestAnimationFrame(() => window.scrollTo(0, y));
+  };
+}
+
+const TRAIT_SET = ["Plant", "Fire", "Earth", "Cold", "Lightning", "Water", "Air", "Metal", "Light", "Dark"]; // same order as core/dragonvale-rift.js
+export const allTraits = () => [...TRAIT_SET];
+export const traitWords = (traits) => (!traits.length ? "no traits" : traits.length === TRAIT_SET.length ? "any trait" : traits.join(", "));
+
+// Trait chips (one choice; `none` adds "No trait"). -> { node, value() }
+export function traitPicker(traits, { value = null, none = true, label = "Trait", onPick = () => {} } = {}) {
+  let current = value;
+  const node = el("div", { class: "dv-trait-picker", role: "group", "aria-label": label });
+  const options = [...(none ? [[null, "No trait"]] : []), ...traits.map((trait) => [trait, trait])];
+  const draw = () => setChildren(node, options.map(([id, text]) => el("button", {
+    type: "button",
+    class: `dv-trait-chip${id ? ` ${elementClass(id)}` : ""}${id === current ? " is-on" : ""}`,
+    "aria-pressed": String(id === current),
+    onclick: () => { current = id; draw(); onPick(id); }
+  }, text)));
+  draw();
+  return { node, value: () => current };
+}

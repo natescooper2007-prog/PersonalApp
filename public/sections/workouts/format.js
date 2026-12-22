@@ -1,4 +1,5 @@
 // Formatting and icon helpers shared by the Workouts page, calendar and Log workout page.
+import { speedLabel } from "./pace.js";
 
 export const CATEGORY_LABELS = {
   strength: "Strength",
@@ -72,12 +73,14 @@ export function clockLabel(localDateTime) {
     .format(new Date(Date.UTC(year, month - 1, day, hour, minute)));
 }
 
-// time · distance · duration · elevation, skipping what an entry doesn't have.
+// time · distance · duration · speed · elevation, skipping what an entry doesn't have.
+// Speed only for runs, rides and swims with a distance and a duration.
 export function entryStats(entry) {
   return [
     clockLabel(entry.startTimeLocal),
     distanceLabel(entry.distanceMeters),
     entry.durationSeconds ? durationLabel(entry.durationSeconds) : null,
+    speedLabel(entry.typeKey, entry.distanceMeters, entry.durationSeconds),
     elevationLabel(entry.elevationGainMeters)
   ].filter(Boolean);
 }

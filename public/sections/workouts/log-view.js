@@ -1,6 +1,7 @@
 // "Log workout" page: /workouts/log (new) and /workouts/log/<id> (edit).
 import { el } from "../../js/ui.js";
 import { icon } from "../../js/icons.js";
+import { SPEED_PLACEHOLDERS, SPEED_UNITS, parseSpeed, solve, speedKind, speedText } from "./pace.js";
 
 const SPORT_ICONS = {
   run: "run",
@@ -174,11 +175,76 @@ export async function renderLogPage(root, { api, navigate, setTitle }, workoutId
   );
   const measures = el("div", { class: "wk-field-row" }, distanceField, elevationField);
 
+  // Speed (run, ride, swim): any two of distance, duration and speed give the third.
+  const speed = numberInput({ id: "wk-speed", label: "Speed", inputmode: "decimal", maxlength: "6" });
+  const speedUnit = el("span", { "aria-hidden": "true" });
+  const speedField = el("div", { class: "wk-field" },
+    el("label", { class: "wk-field-label", for: "wk-speed" }, "Speed"),
+    el("div", { class: "wk-unit-input wk-speed-input" }, speed, speedUnit),
+    el("p", { class: "wk-field-hint" }, "Fill in any two of distance, duration and speed; the third is worked out.")
+  );
+  const typed = []; // the fields you typed in, most recent last
+  const currentKind = () => speedKind(sport.typeKey);
+
+  function durationValue() {
+    const [h, m, s] = [parseWhole(hours, 99), parseWhole(minutes, 59), parseWhole(secs, 59)];
+    if (![h, m, s].every(Number.isFinite)) return Number.NaN;
+    return h * 3600 + m * 60 + s;
+  }
+  function readValues() {
+    const km = parseDecimal(distance);
+    return {
+      meters: km === null ? null : km * 1000,
+      seconds: durationValue() || null,
+      speed: parseSpeed(currentKind(), speed.value)
+    };
+  }
+  function fill({ field: name, value }) {
+    if (name === "seconds") {
+      if (!(value >= 1 && value <= 99 * 3600 + 59 * 60 + 59)) return;
+      hours.value = String(Math.floor(value / 3600));
+      minutes.value = String(Math.floor((value % 3600) / 60)).padStart(2, "0");
+      secs.value = String(value % 60).padStart(2, "0");
+    } else if (name === "meters") {
+      if (!(value > 0 && value <= 1_000_000)) return;
+      distance.value = String(Math.round(value / 10) / 100);
+    } else {
+      speed.value = speedText(currentKind(), value);
+    }
+  }
+  function onTyped(name) {
+    if (!currentKind()) return;
+    const index = typed.indexOf(name);
+    if (index >= 0) typed.splice(index, 1);
+    const previous = typed[typed.length - 1] || null;
+    typed.push(name);
+    const values = readValues();
+    if (Object.values(values).some(Number.isNaN)) return;
+    const result = solve(values, name, previous);
+    if (result) fill(result);
+  }
+  distance.addEventListener("input", () => onTyped("meters"));
+  for (const input of [hours, minutes, secs]) input.addEventListener("input", () => onTyped("seconds"));
+  speed.addEventListener("input", () => onTyped("speed"));
+
   function updateSportFields() {
     distanceField.hidden = !sport.distance;
     elevationField.hidden = !sport.elevation;
     measures.hidden = !sport.distance && !sport.elevation;
     measures.classList.toggle("is-single", sport.distance !== sport.elevation);
+    // Speed in this sport's unit, from the distance and duration when both are set.
+    const kind = currentKind();
+    speedField.hidden = !kind;
+    const typedSpeed = typed.indexOf("speed");
+    if (typedSpeed >= 0) typed.splice(typedSpeed, 1);
+    if (kind) {
+      speedUnit.textContent = SPEED_UNITS[kind];
+      speed.placeholder = SPEED_PLACEHOLDERS[kind];
+      const { meters, seconds } = readValues();
+      speed.value = meters > 0 && seconds > 0 ? speedText(kind, meters / seconds) : "";
+    } else {
+      speed.value = "";
+    }
   }
   updateSportFields();
 
@@ -249,6 +315,7 @@ export async function renderLogPage(root, { api, navigate, setTitle }, workoutId
       duration
     ),
     measures,
+    speedField,
     el("div", { class: "wk-field" },
       el("div", { class: "wk-effort-head" },
         el("label", { class: "wk-field-label", for: "wk-effort" }, "Effort"),
@@ -284,6 +351,9 @@ export async function renderLogPage(root, { api, navigate, setTitle }, workoutId
 
     const km = sport.distance ? parseDecimal(distance) : null;
     if (Number.isNaN(km)) return showError("Enter the distance in kilometers, like 5.2.", distance);
+    if (currentKind() && Number.isNaN(parseSpeed(currentKind(), speed.value))) {
+      return showError(currentKind() === "ride" ? "Enter the speed in km/h, like 28.5." : `Enter the speed as minutes:seconds ${SPEED_UNITS[currentKind()]}, like ${SPEED_PLACEHOLDERS[currentKind()]}.`, speed);
+    }
     const climb = sport.elevation ? parseDecimal(elevation) : null;
     if (Number.isNaN(climb)) return showError("Enter the elevation gain in meters.", elevation);
 

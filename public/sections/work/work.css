@@ -414,3 +414,21 @@
 
 .wk-sync-notes { flex-basis: 100%; }
 .wk-sync-notes .wk-summary { min-height: 44px; padding: 0; color: #e5ae61; font-size: 0.86rem; }
+
+/* ---- Notes ---- */
+.wk-note-card { display: grid; gap: 10px; }
+.wk-note-title-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.wk-save-status { min-height: 1.2em; }
+.wk-note-body { min-height: 220px; resize: vertical; line-height: 1.45; }
+.wk-main-note { min-height: 260px; }
+.wk-note-new { display: flex; flex-wrap: wrap; gap: 8px; }
+.wk-note-new .form-control { flex: 1 1 180px; min-width: 0; }
+.wk-note-new .button { min-height: 44px; }
+.wk-note-link { padding: 4px 0; }
+.wk-note-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wk-note-preview { color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wk-note-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.wk-note-choices .button { min-height: 44px; }
+.wk-note-actions, .wk-note-confirm { display: flex; flex-wrap: wrap; gap: 8px; }
+.wk-note-actions .button { min-height: 44px; }
+.wk-note-card > .button, .wk-log .wk-entry > .button { justify-self: start; min-height: 44px; }

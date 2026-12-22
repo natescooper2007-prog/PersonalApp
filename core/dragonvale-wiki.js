@@ -55,29 +55,47 @@ function checkShape(name, data) {
   if (!ok()) throw new WikiError(`Data:${name}.json no longer has the layout this importer expects.`, "wiki_invalid");
 }
 
+// One data file -> { data, timestamp }.
+async function fetchDataPage(name, { fetchImpl, base }) {
+  const result = await getJson(apiUrl(base, {
+    action: "query", prop: "revisions", rvprop: "content|timestamp", rvslots: "main", titles: `Data:${name}.json`
+  }), fetchImpl);
+  const page = result?.query?.pages?.[0];
+  const revision = page?.revisions?.[0];
+  const content = revision?.slots?.main?.content;
+  if (!page || page.missing || typeof content !== "string") throw new WikiError(`Data:${name}.json is missing on the wiki.`, "wiki_invalid");
+  let data;
+  try {
+    data = JSON.parse(content);
+  } catch {
+    throw new WikiError(`Data:${name}.json isn't valid JSON right now.`, "wiki_invalid");
+  }
+  checkShape(name, data);
+  return { data, timestamp: revision.timestamp || null };
+}
+
 // -> { Dragons, BreedingHints, Limited, Dragonarium, revisions: { name: timestamp } }
 async function fetchWikiData({ fetchImpl = fetch, base = WIKI_BASE, pauseMs = 400 } = {}) {
   const out = { revisions: {} };
   for (const [index, name] of DATA_PAGES.entries()) {
     if (index) await delay(pauseMs);
-    const result = await getJson(apiUrl(base, {
-      action: "query", prop: "revisions", rvprop: "content|timestamp", rvslots: "main", titles: `Data:${name}.json`
-    }), fetchImpl);
-    const page = result?.query?.pages?.[0];
-    const revision = page?.revisions?.[0];
-    const content = revision?.slots?.main?.content;
-    if (!page || page.missing || typeof content !== "string") throw new WikiError(`Data:${name}.json is missing on the wiki.`, "wiki_invalid");
-    let data;
-    try {
-      data = JSON.parse(content);
-    } catch {
-      throw new WikiError(`Data:${name}.json isn't valid JSON right now.`, "wiki_invalid");
-    }
-    checkShape(name, data);
+    const { data, timestamp } = await fetchDataPage(name, { fetchImpl, base });
     out[name] = data;
-    out.revisions[name] = revision.timestamp || null;
+    out.revisions[name] = timestamp;
   }
   return out;
+}
+
+// Is there a dragon with this name (or alias) in the wiki's Data:Dragons.json right
+// now? -> its exact name, or null. One request; nothing is stored.
+async function findWikiDragon(name, { fetchImpl = fetch, base = WIKI_BASE } = {}) {
+  const key = String(name).replace(/\s+/g, " ").trim().toLowerCase();
+  const { data } = await fetchDataPage("Dragons", { fetchImpl, base });
+  const strip = (value) => String(value || "").replace(/\s+/g, " ").trim().toLowerCase();
+  const found = data.dragons.find((dragon) => strip(dragon.Name) === key)
+    || data.dragons.find((dragon) => strip(dragon.Name) === key.replace(/ dragon$/, ""))
+    || data.dragons.find((dragon) => dragon.Alias && strip(dragon.Alias) === key);
+  return found ? found.Name.trim() : null;
 }
 
 // titles -> Map(asked title -> existing page title, after redirects). Missing titles are left out.
@@ -109,4 +127,4 @@ function wikiSearchUrl(name, base = WIKI_BASE) {
   return `${base}/wiki/Special:Search?query=${encodeURIComponent(name)}`;
 }
 
-module.exports = { DATA_PAGES, WIKI_BASE, WikiError, existingTitles, fetchWikiData, wikiPageUrl, wikiSearchUrl };
+module.exports = { DATA_PAGES, WIKI_BASE, WikiError, existingTitles, fetchWikiData, findWikiDragon, wikiPageUrl, wikiSearchUrl };

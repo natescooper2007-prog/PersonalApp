@@ -63,6 +63,18 @@ function detailsForm(contact, { suggestions, busy, onSubmit, onCancel, submitLab
   return form;
 }
 
+// Their note from Work → Notes (one per person), linked by name or by hand.
+function workNotesCard(contact, notes) {
+  return el("section", { class: "card wk-log" },
+    el("h3", { class: "wk-card-title" }, "Work notes"),
+    notes.length
+      ? notes.map((note) => el("div", { class: "wk-entry" },
+        el("p", { class: "wk-entry-note" }, note.body.trim() || "Nothing written yet."),
+        el("a", { class: "button button-secondary", href: `${BASE}/notes/${note.id}` }, icon("edit"), "Edit note")))
+      : el("div", { class: "wk-entry" },
+        el("p", { class: "muted wk-hint" }, `No note yet. A note named “${contact.name}” in Work → Notes shows up here.`)));
+}
+
 export async function render(root, { api, setTitle, setBack, navigate, session }, [id]) {
   setBack(LIST, "Back to Networking");
   const toast = createToast();
@@ -262,6 +274,7 @@ export async function render(root, { api, setTitle, setBack, navigate, session }
         interactions.length
           ? el("ul", { class: "wk-entries" }, interactions.map(entryRow))
           : el("p", { class: "muted" }, "Nothing logged yet. Add a note each time you talk.")),
+      workNotesCard(contact, state.data.workNotes || []),
       state.data.applications.length ? el("section", { class: "card wk-log" },
         el("h3", { class: "wk-card-title" }, "Applications"),
         el("ul", { class: "wk-entries" }, state.data.applications.map((app) => el("li", { class: "wk-entry" },

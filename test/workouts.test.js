@@ -538,3 +538,37 @@ test("days-since calculations are date-only and clamp future entries to today", 
   assert.equal(daysBetween("2026-12-17", "2026-12-18"), 0);
   assert.equal(daysBetween("2026-12-17", null), null);
 });
+
+test("speed: run min/km, ride km/h, swim /100 m; any two of distance, time and speed give the third", async () => {
+  const { parseSpeed, solve, speedKind, speedLabel, speedText } = await import("../public/sections/workouts/pace.js");
+  assert.deepEqual(["running", "treadmill_running", "cycling", "indoor_cycling", "swimming", "lap_swimming", "walking", "hiking", "indoor_rowing", "resort_skiing"].map(speedKind),
+    ["run", "run", "ride", "ride", "swim", "swim", null, null, null, null]);
+  assert.equal(speedText("run", parseSpeed("run", "5:30")), "5:30");
+  assert.equal(speedText("ride", parseSpeed("ride", "28,5")), "28.5");
+  assert.equal(speedText("swim", parseSpeed("swim", "1:55")), "1:55");
+  for (const bad of ["5:75", "abc", "0", "0:00"]) assert.ok(Number.isNaN(parseSpeed("run", bad)), bad);
+  assert.equal(parseSpeed("run", "  "), null);
+
+  // 10 km at 5:30 /km -> 55:00; 10 km in 50:00 -> 5:00 /km; 5:00 /km for 30 min -> 6 km.
+  assert.deepEqual(solve({ meters: 10000, seconds: null, speed: parseSpeed("run", "5:30") }, "speed"), { field: "seconds", value: 3300 });
+  const paced = solve({ meters: 10000, seconds: 3000, speed: null }, "seconds");
+  assert.equal(speedText("run", paced.value), "5:00");
+  assert.deepEqual(solve({ meters: null, seconds: 1800, speed: parseSpeed("run", "5:00") }, "seconds"), { field: "meters", value: 6000 });
+  // Ride: 40 km at 25 km/h -> 1:36:00. Swim: 1500 m at 2:00 /100 m -> 30:00.
+  assert.deepEqual(solve({ meters: 40000, seconds: null, speed: parseSpeed("ride", "25") }, "speed"), { field: "seconds", value: 5760 });
+  assert.deepEqual(solve({ meters: 1500, seconds: null, speed: parseSpeed("swim", "2:00") }, "meters"), { field: "seconds", value: 1800 });
+
+  // All three set: the distance is kept; changing it moves the time unless you typed the time last.
+  const all = { meters: 12000, seconds: 3000, speed: 10000 / 3000 };
+  assert.equal(solve(all, "seconds", "speed").field, "speed", "time changed after a speed: speed follows, distance kept");
+  assert.equal(solve(all, "speed", "seconds").field, "seconds", "speed changed: time follows, distance kept");
+  assert.equal(solve(all, "meters", "seconds").field, "speed", "time typed before: speed follows");
+  assert.equal(solve(all, "meters", "speed").field, "seconds", "speed typed before: time follows");
+  assert.equal(solve({ meters: null, seconds: 1800, speed: null }, "seconds"), null, "one field: nothing to work out");
+
+  assert.equal(speedLabel("running", 10000, 3300), "5:30 /km");
+  assert.equal(speedLabel("cycling", 40000, 5760), "25 km/h");
+  assert.equal(speedLabel("swimming", 1500, 1725), "1:55 /100 m");
+  assert.equal(speedLabel("walking", 5000, 3000), null);
+  assert.equal(speedLabel("running", null, 3000), null);
+});

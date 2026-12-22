@@ -12,6 +12,7 @@ const { WorkSyncError, lockContacts, recordFailure, setupPreview, setupSheet, sy
 const { registerApplicationRoutes } = require("./applications-routes");
 const { registerAccountRoutes } = require("./accounts-routes");
 const { registerResumeRoutes } = require("./resume-routes");
+const { registerNoteRoutes } = require("./notes-routes");
 const { statusLabel } = require("../../core/work-applications");
 
 const STALE_MS = 2 * 60 * 1000;
@@ -238,7 +239,7 @@ function createRouter({ database, sheets = createSheetsClient(), extractor, post
   async function detailPayload(db, req, id) {
     const today = req.today().date;
     const contact = await findContact(db, req, id);
-    const [interactions, sync, applications] = await Promise.all([
+    const [interactions, sync, applications, workNotes] = await Promise.all([
       db.query(
         `SELECT id::text AS id, to_char(happened_on, 'YYYY-MM-DD') AS happened_on, kind, note FROM work_interactions
          WHERE user_id = $1 AND contact_id = $2 ORDER BY happened_on DESC, id DESC`,
@@ -250,7 +251,8 @@ function createRouter({ database, sheets = createSheetsClient(), extractor, post
          JOIN work_applications a ON a.id = ac.application_id AND a.user_id = ac.user_id
          WHERE ac.user_id = $1 AND ac.contact_id = $2 ORDER BY a.last_activity_at DESC`,
         [req.user.id, contact.id]
-      )
+      ),
+      notes.notesForContact(db, req.user.id, contact.id)
     ]);
     const { companies: suggestions, sheetGid, ...state } = sync;
     return {
@@ -260,6 +262,7 @@ function createRouter({ database, sheets = createSheetsClient(), extractor, post
       sheetRowUrl: sheets.configured && sheetGid !== null && contact.sheet_row && contact.in_sheet ? sheets.rowUrl(sheetGid, contact.sheet_row) : null,
       companySuggestions: suggestions,
       applications: applications.rows.map((row) => ({ ...row, statusLabel: statusLabel(row.status) })),
+      workNotes,
       sync: state
     };
   }
@@ -282,7 +285,9 @@ function createRouter({ database, sheets = createSheetsClient(), extractor, post
        FROM work_applications WHERE user_id = $1`,
       [req.user.id, today, addDays(today, 7)]
     );
+    const people = await db.query("SELECT COUNT(*)::int AS n FROM work_notes WHERE user_id = $1 AND kind = 'person'", [req.user.id]);
     res.json({
+      notes: people.rows[0].n,
       contacts: rows.reduce((sum, row) => sum + row.count, 0),
       followUpsDue: rows.reduce((sum, row) => sum + row.due, 0),
       applications: apps.rows[0],
@@ -486,6 +491,7 @@ function createRouter({ database, sheets = createSheetsClient(), extractor, post
     database, sheets, route, ...(extractor !== undefined && { extractor }), ...(postingFetcher && { postingFetcher })
   });
   registerAccountRoutes(router, { database, sheets, route, ...(accountCrypto !== undefined && { accountCrypto }) });
+  const notes = registerNoteRoutes(router, { route });
   registerResumeRoutes(router, { database, route, ...(picker !== undefined && { picker }), ...(portfolioLoader && { portfolioLoader }) });
 
   // Sheet problems have plain messages of our own (never the key): show them.

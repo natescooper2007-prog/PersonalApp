@@ -520,3 +520,95 @@
   font-weight: 750;
 }
 .dv-toast.is-error { border-color: var(--danger); color: var(--danger); }
+
+/* ---------- Favorites (star) ---------- */
+
+.dv-star {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-muted);
+}
+.dv-star svg { width: 22px; height: 22px; }
+.dv-star[aria-pressed="true"] { color: #f2c94c; }
+.dv-star[aria-pressed="true"] svg { fill: currentColor; }
+.dv-card-star { position: absolute; right: 0; bottom: 0; border-radius: 12px 0 12px 0; }
+.dv-card .dv-card-main { padding-bottom: 30px; }
+.dv-detail-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
+.dv-detail-title .dv-star { margin: -8px -8px 0 0; }
+.dv-check-label { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font-size: 0.92rem; }
+.dv-check-label input { width: 22px; height: 22px; accent-color: var(--accent); }
+
+/* ---------- Rift breeding ---------- */
+
+.dv-rift-header { display: grid; gap: 8px; }
+.dv-rift-counts { margin: 0; font-size: 1rem; }
+.dv-rift-filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.dv-select { flex: 1 1 170px; min-height: 44px; }
+.dv-rift-list { display: grid; gap: 10px; padding: 0; margin: 0; list-style: none; }
+.dv-rift-card, .dv-rift-detail { display: grid; gap: 8px; }
+.dv-rift-card.is-ready { border-color: var(--accent); }
+.dv-rift-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dv-rift-name { display: flex; align-items: center; min-height: 44px; color: var(--text); font-size: 1.05rem; font-weight: 700; text-decoration: none; overflow-wrap: anywhere; }
+.dv-rift-sub { display: flex; flex-wrap: wrap; gap: 6px; margin: -6px 0 0; }
+.dv-rift-needs { display: grid; gap: 6px; }
+.dv-rift-requirement { margin: 0; font-size: 0.92rem; }
+.dv-rift-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
+.dv-tag-rift { border-color: #8f6ad8; color: #c9b4f5; }
+.dv-rift-status { display: grid; gap: 6px; padding: 8px 10px; border-radius: 10px; background: var(--surface-2, #1f2622); font-size: 0.9rem; }
+.dv-rift-line { margin: 0; overflow-wrap: anywhere; }
+.dv-rift-note { margin: 0; color: var(--text-muted); font-size: 0.8rem; }
+.dv-rift-candidates { display: grid; gap: 4px; padding: 0; margin: 0; list-style: none; }
+.dv-rift-candidates li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; }
+.dv-rift-candidates .dv-rift-note { flex: 1 1 140px; }
+.dv-inline-link { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); font-weight: 650; }
+.dv-mini-path { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 4px; color: var(--text-muted); font-size: 0.82rem; }
+.dv-mini-path svg { width: 16px; height: 16px; }
+.dv-rift-missing { margin: 0; padding-left: 18px; }
+.dv-status { display: inline-flex; align-items: center; min-height: 24px; padding: 2px 9px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; }
+.dv-status-ready { background: var(--accent); color: var(--accent-text); }
+.dv-status-missing1 { background: #5a4a1c; color: #f5dd9a; }
+.dv-status-missing2 { background: var(--border); color: var(--text); }
+.dv-status-unknown { border: 1px dashed var(--border); color: var(--text-muted); }
+.dv-got-it { display: grid; gap: 8px; }
+.dv-got-ask { margin: 0; font-weight: 650; }
+.dv-got-button { gap: 6px; }
+.dv-got-button svg { width: 18px; height: 18px; }
+.dv-trait-picker { display: flex; flex-wrap: wrap; gap: 6px; }
+.dv-trait-chip {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.88rem;
+}
+.dv-trait-chip.is-on { border-color: var(--accent); background: var(--accent); color: var(--accent-text); font-weight: 700; }
+.dv-empty-card { display: grid; gap: 10px; }
+.dv-empty-card p { margin: 0; }
+
+/* My rift dragons */
+.dv-rift-add { display: grid; gap: 6px; }
+.dv-field { display: grid; }
+.dv-rift-add-row { display: flex; align-items: flex-end; gap: 10px; }
+.dv-rift-add-row .button { flex: 1; gap: 6px; }
+.dv-count-field { flex: none; width: 110px; }
+.dv-count-input { min-height: 44px; }
+.dv-form-status:empty { display: none; }
+.dv-form-status { margin: 0; }
+.dv-rift-mine-row { display: grid; gap: 4px; padding: 8px 10px 8px 14px; }
+.dv-rift-mine-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dv-trait-select { flex: 1 1 130px; }
+.dv-stepper { display: flex; align-items: center; }
+.dv-stepper-value { min-width: 40px; text-align: center; font-weight: 700; }
+.dv-icon-button:disabled { opacity: 0.35; }
+.dv-no-trait { flex: 1 1 130px; font-size: 0.85rem; }
+.dv-rift-name, .dv-inline-link { min-width: 44px; }
+.dv-row-buttons .dv-got-it { flex: 1 1 auto; }

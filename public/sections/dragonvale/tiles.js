@@ -1,8 +1,9 @@
-// Dragonarium tiles: tap a tile to mark it owned (or not), ⓘ opens the dragon.
+// Dragonarium tiles: tap a tile to mark it owned (or not), ⓘ opens the dragon,
+// the star makes it a favorite.
 // Every toggle shows an Undo toast so a mistap is one tap to fix.
 import { el } from "../../js/ui.js";
 import { icon } from "../../js/icons.js";
-import { API, BASE, availabilityTag, badge } from "./common.js";
+import { API, BASE, availabilityTag, badge, starButton } from "./common.js";
 
 export function dragonGrid({ api, dragons, toast, sectionId = null, onOwnedChange = () => {}, showSections = false }) {
   const grid = el("ul", { class: "dv-grid" });
@@ -18,7 +19,8 @@ export function dragonGrid({ api, dragons, toast, sectionId = null, onOwnedChang
       el("span", { class: "dv-sr-only" }, dragon.availability.state === "unavailable" ? " (not available now)" : ""),
       check);
     const info = el("a", { class: "dv-card-info", href: `${BASE}/dragon/${dragon.id}${query}`, "aria-label": `${dragon.name} details` }, icon("info"));
-    const card = el("li", { class: `dv-card is-${dragon.availability.state}` }, main, info);
+    const star = starButton(api, dragon, { toast, className: "dv-card-star" });
+    const card = el("li", { class: `dv-card is-${dragon.availability.state}` }, main, info, star);
 
     const paint = () => {
       card.classList.toggle("is-owned", dragon.owned);

@@ -340,6 +340,13 @@ rejects the key, Settings and Workouts show "Garmin key invalid or expired". Cre
 key, update `GARMIN_API_KEY` on Render, and the next sync picks it up after the redeploy.
 The key is used only on the server; it is never logged or sent to the browser.
 
+**Speed.** Runs, rides and swims show their speed: min/km for a run, km/h for a ride,
+min/100 m for a swim. It's worked out from the distance and duration, so nothing new is stored.
+On **Log workout**, fill in any two of distance, duration and speed, and the third is worked
+out as you type. A distance you've entered is kept: changing the time moves the speed, and
+changing the speed moves the time. Walks, hikes, rows and skis have no speed. Rules in
+`public/sections/workouts/pace.js`.
+
 ### Recipe website (Cooking)
 
 Cooking reads and edits the grocery list on your recipe website (Nate's Kitchen) and
@@ -438,7 +445,24 @@ nothing was ever imported, the sections are seeded from the sheet.
   wiki names those two as parents of (if it can be bred now), otherwise it lists everything they
   can breed now (named parents and elements covered; primaries when a parent has the element),
   ones you don't own first. `GET /api/dragonvale/children?a=&b=`, rules in `childrenOf()`.
-- **Rift breeding:** rift-only dragons by required alignment, then "No specific alignment".
+- **Rift breeding** (migration `025_dragonvale_rift.sql`, rules in `core/dragonvale-rift.js`):
+  a card for each of the 37 rift-only dragons with its exact parents and traits (or the elements
+  and traits it needs), the alignment and the cave. Each card is **Ready** (which of your rift
+  dragons to use), **Missing 1** (the missing parent and its trait, up to 3 dragons that could be
+  it, owned ones first, each linked to its page and pathway), **Missing 2**, or **Unknown** when
+  the wiki doesn't say. A trait belongs to the dragon: a suggestion never has a trait the dragon
+  can't have, a dragon with the wrong trait doesn't count (listed as "Don't count"), and
+  converting traits is never suggested. Order: favorites, Ready, Missing 1, the rest; ones you
+  have are collapsed under "Already have". Filters (All / Ready / Missing 1 / Favorites,
+  alignment, Hide owned) are remembered. **Got it** adds one to your Rift with the dragon's trait
+  (every rift-only dragon has one fixed trait, so it doesn't ask) and marks it owned, with Undo.
+  Back from a dragon returns to the same scroll position.
+- **My rift dragons** (`/dragonvale/rift/mine`): the dragons you keep in the Rift, each with a
+  trait (or none) and a count; the same dragon can be listed once per trait. A name the app
+  doesn't know is looked up on the wiki's dragon list when you add it and imported; with no
+  wiki page it's "Unable to save". Removing one never un-owns the dragon.
+- **Favorites:** the star on every tile, the breeding list, Available now, Rift cards and a
+  dragon's page pins it to the top of its list; each list has a Favorites filter.
 - **Pathways:** the tree of what to breed, down to dragons you own or can buy for DragonCash
   (the 10 primaries), and **Add whole path**.
 - **Available now:** dragons you don't own that can be bred now, 50 at a time.
@@ -567,6 +591,21 @@ to apply: site, link, username or email, password, notes and the application it 
 - The sheet gets an **Accounts** tab (`WORK_ACCOUNTS_TAB`): Site, Username / email, Link,
   Application, Notes, Password ("In the app" or "No password saved", never the password) and
   App ID. It's a one-way copy from the app (edits typed there are replaced), and rows are never deleted.
+
+### Work: notes
+
+More → **Work** → **Notes** (migration `024_work_notes.sql`) is in the app only: nothing here
+goes to the Google Sheet.
+- **Main note:** one large note for question ideas and ways to talk to people.
+- **People:** one note per person, named after them. Names are compared ignoring capitals,
+  accents and spaces. A note links to a contact by itself when its name is that contact's full
+  name, or a first name that only one contact has. When two or more contacts fit, nothing is
+  linked and the note asks which one. When none fit, it links later if you add (or rename, here
+  or in the sheet) a contact with that name. You can link by hand or **Unlink**; an unlinked note
+  never links again by itself. A contact has at most one note, shown in **Work notes** on their
+  page. The contact's own Notes field (synced with the sheet) is separate and unchanged.
+- Notes save about a second after you stop typing, and when you leave the page.
+- Rules in `core/work-notes.js`, routes in `sections/work/notes-routes.js`.
 
 ### Work: tailored resume
 

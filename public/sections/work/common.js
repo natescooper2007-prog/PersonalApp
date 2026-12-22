@@ -88,6 +88,51 @@ export function createToast() {
   };
 }
 
+// Saves a textarea about a second after typing stops, and right away on flush()
+// (leaving the page). status: a node that says Saving…, Saved, or what went wrong.
+export function createAutosave(textarea, save, { delay = 900 } = {}) {
+  const status = el("span", { class: "muted wk-hint wk-save-status", role: "status" });
+  let timer = null;
+  let saved = textarea.value;
+  let running = Promise.resolve();
+  function run() {
+    clearTimeout(timer);
+    timer = null;
+    const value = textarea.value;
+    if (value === saved) return running;
+    status.textContent = "Saving…";
+    running = running.then(async () => {
+      try {
+        await save(value);
+        saved = value;
+        status.textContent = textarea.value === saved ? "Saved" : "Saving…";
+        status.classList.remove("form-error");
+      } catch (error) {
+        status.textContent = `Not saved: ${error.message}`;
+        status.classList.add("form-error");
+      }
+    });
+    return running;
+  }
+  textarea.addEventListener("input", () => {
+    clearTimeout(timer);
+    status.textContent = "Editing…";
+    timer = setTimeout(run, delay);
+  });
+  textarea.addEventListener("blur", run);
+  const onHide = () => { run(); };
+  window.addEventListener("pagehide", onHide);
+  return {
+    status,
+    flush: run,
+    pending: () => textarea.value !== saved,
+    dispose() {
+      window.removeEventListener("pagehide", onHide);
+      return run();
+    }
+  };
+}
+
 // ---- Job applications (part 2) ----
 
 export const STATUSES = [

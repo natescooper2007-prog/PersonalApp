@@ -421,15 +421,17 @@ test("two parents: the child the wiki names comes first, else everything they ca
   assert.equal((await call("GET", "/children?a=Poison")).status, 400);
 });
 
-test("rift breeding groups by alignment, with no-alignment dragons in their own last group", async (t) => {
+test("rift breeding lists rift-only dragons with their alignment and requirements", async (t) => {
   const { call } = await imported(t);
-  const { groups } = (await call("GET", "/rift")).body;
-  assert.deepEqual(groups.map((group) => [group.alignment, names(group.dragons)]), [
-    ["Earth", ["Riftling"]],
-    ["No specific alignment", ["Riftwing"]]
+  const board = (await call("GET", "/rift")).body;
+  assert.deepEqual(board.cards.map((card) => [card.name, card.alignment, card.requirement, card.status]), [
+    ["Riftling", "Earth", "Plant", "missing2"],
+    ["Riftwing", null, "Fire · at least one Dark trait", "missing2"]
   ]);
+  assert.deepEqual(board.alignments, ["Earth"]);
+  assert.equal(board.inventory, 0);
   // The Rift element comes from breeding in the Rift, not from a parent.
-  const detail = (await call("GET", `/dragons/${groups[0].dragons[0].id}`)).body;
+  const detail = (await call("GET", `/dragons/${board.cards[0].id}`)).body;
   assert.deepEqual(detail.combo.lines, ["Bred in the Rift.", "Elements between the parents: Plant.", "Rift alignment: Earth."]);
 });
 
@@ -462,4 +464,41 @@ test("pathways build a tree down to owned or buyable dragons and add the whole p
   await call("PUT", `/owned/${ids.get("Lava")}`, { owned: true });
   await call("PUT", `/owned/${ids.get("Poison")}`, { owned: true });
   assert.deepEqual(names((await call("GET", `/pathway/${ids.get("Magma")}`)).body.steps), ["Magma"]);
+});
+
+test("a rift dragon the database doesn't have is looked up on the wiki and imported; no wiki entry = unable to save", async (t) => {
+  const { call, database, wikiState } = await setup(t);
+  assert.equal((await database.query("SELECT COUNT(*)::int AS n FROM dv_dragons")).rows[0].n, 0);
+  const saved = await call("POST", "/rift/mine", { name: "riftling dragon", trait: null });
+  assert.equal(saved.status, 201, JSON.stringify(saved.body));
+  assert.equal(saved.body.added.name, "Riftling");
+  assert.ok((await database.query("SELECT COUNT(*)::int AS n FROM dv_dragons")).rows[0].n > 1, "the wiki import brought in its facts");
+
+  const before = wikiState.requests;
+  const missing = await call("POST", "/rift/mine", { name: "Nobodyling" });
+  assert.equal(missing.status, 404);
+  assert.equal(missing.body.error, "Unable to save: the DragonVale wiki has no dragon called “Nobodyling”.");
+  // Asked again soon: no second wiki request.
+  assert.equal((await call("POST", "/rift/mine", { name: "nobodyling" })).status, 404);
+  assert.equal(wikiState.requests, before + 1);
+
+  wikiState.down = true;
+  const down = await call("POST", "/rift/mine", { name: "Someoneling" });
+  assert.equal(down.status, 424);
+  assert.match(down.body.error, /^Unable to save: the DragonVale wiki couldn't be reached/);
+});
+
+test("favorites: a star pins a dragon to the top of its section and has its own filter", async (t) => {
+  const { call, ids } = await imported(t);
+  const fire = (await call("GET", "/sections")).body.sections.find((section) => section.name === "Fire");
+  await call("PUT", `/favorites/${ids.get("Riftwing")}`, { favorite: true });
+  const all = (await call("GET", `/sections/${fire.id}`)).body.dragons;
+  assert.deepEqual([all[0].name, all[0].favorite], ["Riftwing", true]);
+  assert.deepEqual(names((await call("GET", `/sections/${fire.id}?filter=favorites`)).body.dragons), ["Riftwing"]);
+  assert.deepEqual(names((await call("GET", "/dragons?q=rift&filter=favorites")).body.dragons), ["Riftwing"]);
+  assert.deepEqual(names((await call("GET", "/dragons?filter=favorites")).body.dragons), ["Riftwing"], "no search text: every favorite");
+  assert.equal((await call("GET", "/dragons?filter=all")).body.dragons.length, 0, "no search text, not favorites: nothing");
+  await call("PUT", `/favorites/${ids.get("Riftwing")}`, { favorite: false });
+  assert.equal((await call("GET", `/sections/${fire.id}?filter=favorites`)).body.dragons.length, 0);
+  assert.equal((await call("PUT", `/favorites/${ids.get("Riftwing")}`, { favorite: "yes" })).status, 400);
 });

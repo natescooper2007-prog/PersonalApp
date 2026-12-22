@@ -4,7 +4,7 @@ import { el } from "../../js/ui.js";
 import { API, BASE, createToast, errorBox, loading, prefs, searchBox, segmented, setChildren } from "./common.js";
 import { dragonGrid } from "./tiles.js";
 
-const FILTERS = [["all", "All"], ["owned", "Owned"], ["missing", "Missing"]];
+const FILTERS = [["all", "All"], ["owned", "Owned"], ["missing", "Missing"], ["favorites", "Favorites"]];
 const CATEGORIES = [["", "All"], ["elemental", "Elemental"], ["epic", "Epic"], ["special", "Special"]];
 
 function progress(owned, total) {
@@ -40,12 +40,13 @@ export async function render(root, { api, setTitle, setBack }) {
     // Keep the search in the address so Back from a dragon returns to it.
     history.replaceState(null, "", `${BASE}/dragonarium${state.q ? `?q=${encodeURIComponent(state.q)}` : ""}`);
     try {
-      if (state.q) {
+      if (state.q || state.filter === "favorites") {
         params.set("q", state.q);
         const { dragons } = await api.get(`${API}/dragons?${params}`);
         if (mine !== token) return;
         setChildren(body,
-          el("p", { class: "muted dv-count-line" }, dragons.length ? `${dragons.length >= 60 ? "First 60" : dragons.length} result${dragons.length === 1 ? "" : "s"}` : "No dragons match."),
+          el("p", { class: "muted dv-count-line" }, dragons.length ? `${dragons.length >= 60 ? "First 60" : dragons.length} ${state.q ? "result" : "favorite"}${dragons.length === 1 ? "" : "s"}`
+            : state.q ? "No dragons match." : "No favorites yet. Tap a dragon's star to add one."),
           dragons.length ? dragonGrid({ api, dragons, toast, showSections: true }) : null);
         return;
       }

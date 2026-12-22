@@ -4,7 +4,7 @@
 // "Moved to My dragons" card offers Undo for a day.
 import { el } from "../../js/ui.js";
 import { icon } from "../../js/icons.js";
-import { API, BASE, availabilityTag, createToast, dragonNameInput, errorBox, loading, ownedChip, segmented, setChildren } from "./common.js";
+import { API, BASE, availabilityTag, createToast, dragonNameInput, errorBox, loading, ownedChip, prefs, segmented, setChildren, starButton } from "./common.js";
 
 const COMMIT_URL = `${API}/breeding/commit`;
 
@@ -16,6 +16,7 @@ export async function render(root, { api, setTitle, setBack }) {
   // pick what they make). pair: the typed parents and the /children answer.
   const state = {
     data: null, busy: false, editing: null, confirming: null, error: null, ticked: false,
+    favoritesOnly: prefs.get("breeding.favorites", "0") === "1",
     addMode: "dragon", pair: { a: "", b: "", result: null, selected: null, error: null }
   };
   const page = el("div", { class: "dv-page dv-breeding" }, loading());
@@ -278,13 +279,33 @@ export async function render(root, { api, setTitle, setBack }) {
           el("span", { class: "dv-combo-tags" },
             entry.pathStep ? el("span", { class: "dv-tag" }, `Path step ${entry.pathStep}`) : null,
             entry.owned ? ownedChip() : null)),
+        starButton(api, entry.favoriteRef ||= { id: entry.dragon.id, name: entry.dragon.name, favorite: entry.favorite }, {
+          toast,
+          onChange: (favorite) => {
+            for (const other of allEntries()) if (other.dragon.id === entry.dragon.id) { other.favorite = favorite; other.favoriteRef = null; }
+            if (state.favoritesOnly && !favorite) draw();
+          }
+        }),
         el("button", { type: "button", class: "dv-icon-button", "aria-label": `Edit ${entry.dragon.name}`, "aria-expanded": String(state.editing === entry.id), onclick: () => { state.editing = state.editing === entry.id ? null : entry.id; state.confirming = null; draw(); } }, icon("edit"))),
       state.editing === entry.id ? editPanel(entry) : null);
   }
 
-  const group = (title, entries, empty) => el("section", { class: "dv-combo-group", "aria-label": title },
+  const allEntries = () => (state.data ? [...state.data.eventCombos, ...state.data.permanentCombos, ...state.data.otherEventCombos] : []);
+  const visible = (entries) => (state.favoritesOnly ? entries.filter((entry) => entry.favorite) : entries);
+
+  function favoritesToggle() {
+    const box = el("input", { type: "checkbox", checked: state.favoritesOnly });
+    box.addEventListener("change", () => { state.favoritesOnly = box.checked; prefs.set("breeding.favorites", box.checked ? "1" : "0"); draw(); });
+    return el("label", { class: "dv-check-label" }, box, el("span", {}, "Favorites only"));
+  }
+
+  const group = (title, all, empty) => {
+    const entries = visible(all);
+    return el("section", { class: "dv-combo-group", "aria-label": title },
     el("h2", { class: "section-heading" }, `${title} (${entries.length})`),
-    entries.length ? el("ul", { class: "card dv-combo-list" }, entries.map(row)) : el("p", { class: "card muted" }, empty));
+    entries.length ? el("ul", { class: "card dv-combo-list" }, entries.map(row))
+      : el("p", { class: "card muted" }, state.favoritesOnly && all.length ? "No favorites here. Untick Favorites only to see them all." : empty));
+  };
 
   function draw() {
     if (state.error && !state.data) { setChildren(page, errorBox(state.error)); return; }
@@ -300,16 +321,17 @@ export async function render(root, { api, setTitle, setBack }) {
             el("button", { type: "button", class: "button button-secondary", disabled: state.busy, onclick: () => run(() => api.post(`${API}/breeding/${entry.id}/undo`), `${entry.dragon.name} is back on your list.`) }, icon("restore"), "Undo")))))
         : null,
       addCard(),
+      favoritesToggle(),
       tickNote,
       event
         ? group(`Event: ${event.name}`, eventCombos, "Nothing for this event yet. Limited dragons you add now are filed here.")
         : el("p", { class: "muted dv-hint" }, "No event set, so only permanent combos are shown."),
       group("Permanent", permanentCombos, "No permanent combos yet."),
-      otherEventCombos.length
+      visible(otherEventCombos).length
         ? el("details", { class: "dv-other-events" },
-          el("summary", {}, `From other events (${otherEventCombos.length})`),
+          el("summary", {}, `From other events (${visible(otherEventCombos).length})`),
           el("p", { class: "muted dv-hint" }, "These show with the list again when their event is the current one."),
-          el("ul", { class: "card dv-combo-list" }, otherEventCombos.map(row)))
+          el("ul", { class: "card dv-combo-list" }, visible(otherEventCombos).map(row)))
         : null);
   }
 

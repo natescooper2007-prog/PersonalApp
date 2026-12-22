@@ -1,10 +1,12 @@
 // A dragon: facts, availability, breeding combo (looked up only here and when
-// adding to the breeding list), owned toggle, wiki link, Prev / Next in its section.
+// adding to the breeding list), owned toggle, favorite star, Rift needs (traits,
+// and which of your rift dragons fit), wiki link, Prev / Next in its section.
 import { el } from "../../js/ui.js";
 import { icon } from "../../js/icons.js";
 import {
-  API, BASE, availabilityTag, badge, createToast, dragonNameInput, elementChips, errorBox, loading, ownedChip, setChildren
+  API, BASE, availabilityTag, badge, createToast, dragonNameInput, elementChips, errorBox, loading, ownedChip, setChildren, starButton, traitWords
 } from "./common.js";
+import { gotItControl, gotItToast, riftRequirement, riftStatus, statusPill } from "./rift-card.js";
 
 export async function render(root, { api, setTitle, setBack, navigate }, [dragonId]) {
   const sectionId = new URLSearchParams(location.search).get("section");
@@ -76,6 +78,32 @@ export async function render(root, { api, setTitle, setBack, navigate }, [dragon
     return el("details", { class: "dv-own-parents" }, el("summary", {}, "Type both parents yourself"), form);
   }
 
+  // The Rift: which traits it can have, how many you keep there, and (for a
+  // rift-only dragon or one whose parents need traits) what it needs.
+  function riftCard() {
+    const { dragon, rift } = data;
+    if (!rift) return null;
+    const { traits, inRift, card } = rift;
+    if (!card && !inRift.length) return null;
+    const add = `${BASE}/rift/mine?dragon=${encodeURIComponent(dragon.name)}`;
+    return el("section", { class: "card dv-rift-detail", "aria-labelledby": "dv-rift-title" },
+      el("div", { class: "dv-rift-head" },
+        el("h3", { id: "dv-rift-title", class: "dv-card-title" }, "Rift"),
+        card ? statusPill(card.status) : null),
+      el("p", { class: "dv-rift-line" }, `Can have ${traitWords(traits)}.`),
+      card ? [riftRequirement(card), riftStatus(card)] : null,
+      el("p", { class: "dv-rift-line" }, el("strong", {}, "In your Rift: "),
+        inRift.length ? inRift.map((entry) => `${entry.trait || "no trait"} ×${entry.count}`).join(", ") : "none"),
+      el("div", { class: "dv-row-buttons" },
+        card ? gotItControl({
+          api, card, toast,
+          busy: () => busy,
+          setBusy: (value) => { busy = value; },
+          onDone: (result) => { gotItToast({ api, toast, result, reload: load }); load(); }
+        }) : null,
+        el("a", { class: "button button-secondary", href: inRift.length ? `${BASE}/rift/mine` : add }, icon("rift"), inRift.length ? "My rift dragons" : "Add to my Rift")));
+  }
+
   function draw() {
     const { dragon, combo, nav } = data;
     const suggestion = combo.suggestion?.parents;
@@ -93,7 +121,9 @@ export async function render(root, { api, setTitle, setBack, navigate }, [dragon
       el("section", { class: `card dv-detail-head is-${dragon.availability.state}` },
         badge(dragon, "dv-badge-lg"),
         el("div", { class: "dv-detail-copy" },
-          el("h2", { class: "dv-detail-name" }, dragon.name),
+          el("div", { class: "dv-detail-title" },
+            el("h2", { class: "dv-detail-name" }, dragon.name),
+            starButton(api, dragon, { toast })),
           elementChips(dragon.elements),
           el("p", { class: "dv-detail-meta" },
             [dragon.rarity, dragon.limited ? "Limited" : "Permanent", dragon.buyable ? "Buy for DragonCash" : null].filter(Boolean).join(" · ")),
@@ -126,6 +156,8 @@ export async function render(root, { api, setTitle, setBack, navigate }, [dragon
         combo.breedable && !dragon.owned
           ? el("a", { class: "button button-secondary dv-wide", href: `${BASE}/pathways/${dragon.id}` }, icon("path"), "Pathway: what to breed first")
           : null),
+
+      riftCard(),
 
       dragon.sections.length
         ? el("section", { class: "card dv-in-sections" },

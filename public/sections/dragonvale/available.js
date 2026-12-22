@@ -2,13 +2,13 @@
 // limited ones on sale, and the current event's), 50 at a time.
 import { el } from "../../js/ui.js";
 import { icon } from "../../js/icons.js";
-import { API, BASE, availabilityTag, badge, createToast, errorBox, loading, searchBox, setChildren } from "./common.js";
+import { API, BASE, availabilityTag, badge, createToast, errorBox, loading, prefs, searchBox, setChildren, starButton } from "./common.js";
 
 export async function render(root, { api, setTitle, setBack }) {
   setTitle("Available now");
   setBack(BASE, "Back to DragonVale");
   const toast = createToast();
-  const state = { q: "", page: 1, dragons: [], total: 0, event: null, open: null, combos: new Map(), busy: new Set() };
+  const state = { q: "", favorites: prefs.get("available.favorites", "0") === "1", page: 1, dragons: [], total: 0, event: null, open: null, combos: new Map(), busy: new Set() };
   const summary = el("p", { class: "muted dv-hint", "aria-live": "polite" });
   const list = el("ul", { class: "card dv-available-list" });
   const more = el("div", { class: "dv-more" });
@@ -18,7 +18,7 @@ export async function render(root, { api, setTitle, setBack }) {
     const mine = ++token;
     if (!append) { state.page = 1; setChildren(list, el("li", {}, loading())); }
     try {
-      const data = await api.get(`${API}/available?page=${state.page}${state.q ? `&q=${encodeURIComponent(state.q)}` : ""}`);
+      const data = await api.get(`${API}/available?page=${state.page}${state.q ? `&q=${encodeURIComponent(state.q)}` : ""}${state.favorites ? "&favorites=1" : ""}`);
       if (mine !== token) return;
       state.dragons = append ? [...state.dragons, ...data.dragons] : data.dragons;
       Object.assign(state, { total: data.total, event: data.event });
@@ -68,7 +68,8 @@ export async function render(root, { api, setTitle, setBack }) {
         el("a", { class: "dv-row-copy", href: `${BASE}/dragon/${dragon.id}` },
           el("span", { class: "dv-row-name" }, dragon.name),
           el("span", { class: "dv-row-meta" }, dragon.elements.join(", "))),
-        availabilityTag(dragon.availability, { short: true })),
+        availabilityTag(dragon.availability, { short: true }),
+        starButton(api, dragon, { toast })),
       el("div", { class: "dv-row-buttons" },
         el("button", { type: "button", class: "button button-secondary", "aria-expanded": String(open), onclick: () => toggleCombo(dragon) }, open ? "Hide combo" : "Show combo"),
         dragon.onList
@@ -82,14 +83,18 @@ export async function render(root, { api, setTitle, setBack }) {
 
   function draw() {
     summary.textContent = `${state.total} dragon${state.total === 1 ? "" : "s"} you don't own can be bred now${state.event ? `, including ${state.event.name}` : " (no event set)"}.`;
-    setChildren(list, state.dragons.length ? state.dragons.map(row) : el("li", { class: "muted dv-empty" }, state.q ? "Nothing matches." : "Nothing to breed right now: you own them all."));
+    setChildren(list, state.dragons.length ? state.dragons.map(row) : el("li", { class: "muted dv-empty" }, state.q ? "Nothing matches." : state.favorites ? "None of your favorites can be bred right now." : "Nothing to breed right now: you own them all."));
     setChildren(more, state.dragons.length < state.total
       ? el("button", { type: "button", class: "button button-secondary dv-wide", onclick: () => { state.page += 1; load({ append: true }); } }, `Show more (${state.total - state.dragons.length} left)`)
       : null);
   }
 
+  const favoritesOnly = el("input", { type: "checkbox", checked: state.favorites });
+  favoritesOnly.addEventListener("change", () => { state.favorites = favoritesOnly.checked; prefs.set("available.favorites", favoritesOnly.checked ? "1" : "0"); load(); });
+
   root.append(el("div", { class: "dv-page" },
     searchBox({ placeholder: "Filter by name", label: "Filter available dragons", onInput: (q) => { state.q = q; load(); } }),
+    el("label", { class: "dv-check-label" }, favoritesOnly, el("span", {}, "Favorites only")),
     summary, list, more, toast.node));
   await load();
   return () => toast.hide();

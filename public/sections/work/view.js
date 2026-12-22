@@ -10,6 +10,8 @@
 //   /work/accounts/<id|new> one login
 //   /work/resumes           make a tailored resume; saved resumes
 //   /work/resumes/<id>      edit, check and make the PDF
+//   /work/notes             the main note and one note per person (app only)
+//   /work/notes/<id>        one person's note, linked to their contact
 //   /work/settings          No response days, the Applications tab
 //   /work/setup             connect the Google Sheet
 import { loadStylesheet } from "./common.js";
@@ -24,6 +26,8 @@ const PAGES = [
   [/^\/accounts\/(new|\d+)$/, () => import("./account.js")],
   [/^\/resumes$/, () => import("./resumes.js")],
   [/^\/resumes\/(\d+)$/, () => import("./resume.js")],
+  [/^\/notes$/, () => import("./notes.js")],
+  [/^\/notes\/(\d+)$/, () => import("./note.js")],
   [/^\/settings$/, () => import("./settings.js")],
   [/^\/setup$/, () => import("./setup.js")]
 ];

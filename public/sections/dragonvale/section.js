@@ -4,7 +4,7 @@ import { el } from "../../js/ui.js";
 import { API, BASE, createToast, errorBox, loading, prefs, searchBox, segmented, setChildren } from "./common.js";
 import { dragonGrid } from "./tiles.js";
 
-const FILTERS = [["all", "All"], ["owned", "Owned"], ["missing", "Missing"]];
+const FILTERS = [["all", "All"], ["owned", "Owned"], ["missing", "Missing"], ["favorites", "Favorites"]];
 
 export async function render(root, { api, setTitle, setBack }, [sectionId]) {
   setBack(`${BASE}/dragonarium`, "Back to Dragonarium");
@@ -17,7 +17,7 @@ export async function render(root, { api, setTitle, setBack }, [sectionId]) {
 
   const drawHeader = () => setChildren(header,
     el("p", { class: "dv-owned-count", "aria-live": "polite" }, el("strong", {}, `${state.owned}/${state.total}`), " owned"),
-    el("p", { class: "muted dv-hint" }, "Tap a dragon to mark it owned. ⓘ opens its details."));
+    el("p", { class: "muted dv-hint" }, "Tap a dragon to mark it owned. ⓘ opens its details, ☆ makes it a favorite."));
 
   async function load() {
     history.replaceState(null, "", `${BASE}/dragonarium/${sectionId}${state.filter === "all" ? "" : `?filter=${state.filter}`}`);
@@ -45,7 +45,8 @@ export async function render(root, { api, setTitle, setBack }, [sectionId]) {
           onOwnedChange: (delta) => { state.owned += delta; drawHeader(); }
         })
         : el("p", { class: "card muted" }, q ? "No dragon in this section matches."
-          : state.filter === "owned" ? "None owned in this section yet." : "You own every dragon in this section."));
+          : state.filter === "owned" ? "None owned in this section yet."
+            : state.filter === "favorites" ? "No favorites in this section. Tap a dragon's star to add one." : "You own every dragon in this section."));
   }
 
   const search = searchBox({
