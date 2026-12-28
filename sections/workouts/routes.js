@@ -1,7 +1,7 @@
 const express = require("express");
 const { createGarminService } = require("../../core/garmin-sync");
-const time = require("../../core/time");
-const { SPORTS, parseManualWorkout } = require("./manual");
+const { activityTitle } = require("../../core/oura");
+const { MANUAL_COLUMNS, addManualRoutes, manualEntry, numberOrNull } = require("./manual-routes");
 
 const WORKOUT_KINDS = new Set(["legs", "chest", "back", "shoulders", "stretch"]);
 const STRENGTH_KINDS = new Set(["legs", "chest", "back", "shoulders"]);
@@ -47,10 +47,6 @@ function daysBetween(todayDate, pastDate) {
   return Math.max(0, Math.floor((today - past) / 86_400_000));
 }
 
-function numberOrNull(value) {
-  return value === null || value === undefined ? null : Number(value);
-}
-
 function quickLogEntry(row) {
   return {
     id: `log-${row.id}`,
@@ -87,28 +83,29 @@ function garminEntry(row) {
   };
 }
 
-function manualEntry(row) {
+// Oura workouts (Plan Workouts only). The title is Oura's label, else its activity name.
+function ouraEntry(row) {
   return {
-    id: `manual-${row.id}`,
-    manualId: String(row.id),
-    source: "manual",
+    id: `oura-${row.oura_id}`,
+    source: "oura",
     category: row.category,
     typeKey: row.type_key,
-    title: row.title,
+    title: row.label || activityTitle(row.activity),
     localDate: String(row.local_date).slice(0, 10),
     startDate: new Date(row.start_time).toISOString(),
     startTimeLocal: row.start_time_local,
     durationSeconds: Number(row.duration_seconds),
-    distanceMeters: numberOrNull(row.distance_meters),
-    elevationGainMeters: numberOrNull(row.elevation_gain_meters),
-    effort: row.effort === null || row.effort === undefined ? null : Number(row.effort),
-    note: row.notes || "",
+    distanceMeters: Number(row.distance_meters) > 0 ? Number(row.distance_meters) : null,
+    elevationGainMeters: null,
+    calories: numberOrNull(row.calories),
+    intensity: row.intensity || null,
+    note: "",
     linked: []
   };
 }
 
 // One month of workouts, grouped by day, plus the month's totals.
-function buildCalendar({ month, logRows, garminRows, manualRows }) {
+function buildCalendar({ month, logRows = [], garminRows = [], manualRows = [], ouraRows = [] }) {
   const logs = logRows.map(quickLogEntry);
   const logsByDate = new Map();
   for (const entry of [...logs].sort((a, b) => a.startDate.localeCompare(b.startDate))) {
@@ -116,7 +113,7 @@ function buildCalendar({ month, logRows, garminRows, manualRows }) {
     logsByDate.get(entry.localDate).push(entry);
   }
 
-  const entries = [...logs, ...manualRows.map(manualEntry)];
+  const entries = [...logs, ...manualRows.map(manualEntry), ...ouraRows.map(ouraEntry)];
   for (const row of garminRows) {
     const entry = garminEntry(row);
     const matches = LINKED_KINDS[entry.category];
@@ -154,21 +151,6 @@ function monthRange(month) {
     : `${year}-${String(monthNumber + 1).padStart(2, "0")}-01`;
   return { first: `${month}-01`, next };
 }
-
-function parseId(value) {
-  return typeof value === "string" && /^[1-9]\d{0,17}$/.test(value) ? value : null;
-}
-
-function sportsForClient() {
-  return SPORTS.map(({ id, label, typeKey, distance, elevation }) => ({
-    id, label, typeKey, distance, elevation
-  }));
-}
-
-const MANUAL_COLUMNS = `id, type_key, category, title, start_time,
-  to_char(start_time_local, 'YYYY-MM-DD"T"HH24:MI:SS') AS start_time_local,
-  local_date::text AS local_date, duration_seconds, distance_meters,
-  elevation_gain_meters, effort, notes`;
 
 async function setStretchCheck(client, userId, localDate, checked) {
   if (checked) {
@@ -346,102 +328,7 @@ function createRouter({
     }
   });
 
-  // Defaults for a new manual workout: now, in the user's time zone.
-  router.get("/manual/new", (req, res) => {
-    const [date, clock] = time.localDateTime(req.user.time_zone, req.now()).split("T");
-    res.json({ date, startTime: clock, sports: sportsForClient() });
-  });
-
-  router.get("/manual/:id", async (req, res, next) => {
-    try {
-      const id = parseId(req.params.id);
-      if (!id) return res.status(404).json({ error: "Workout not found." });
-      const { rows } = await requireDatabase(database).query(
-        `SELECT ${MANUAL_COLUMNS} FROM manual_workouts WHERE user_id = $1 AND id = $2`,
-        [req.user.id, id]
-      );
-      if (!rows[0]) return res.status(404).json({ error: "Workout not found." });
-      const entry = manualEntry(rows[0]);
-      res.json({
-        workout: {
-          id: entry.manualId,
-          typeKey: entry.typeKey,
-          title: entry.title,
-          date: entry.localDate,
-          startTime: entry.startTimeLocal.slice(11, 16),
-          durationSeconds: entry.durationSeconds,
-          distanceMeters: entry.distanceMeters,
-          elevationGainMeters: entry.elevationGainMeters,
-          effort: entry.effort,
-          notes: entry.note
-        },
-        sports: sportsForClient()
-      });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  function manualValues(row) {
-    return [
-      row.typeKey, row.category, row.title, row.startTime, row.startTimeLocal, row.localDate,
-      row.durationSeconds, row.distanceMeters, row.elevationGainMeters, row.effort, row.notes
-    ];
-  }
-
-  router.post("/manual", async (req, res, next) => {
-    try {
-      const db = requireDatabase(database);
-      const row = parseManualWorkout(req.body, req.user.time_zone);
-      const { rows } = await db.query(
-        `INSERT INTO manual_workouts
-           (user_id, type_key, category, title, start_time, start_time_local, local_date,
-            duration_seconds, distance_meters, elevation_gain_meters, effort, notes)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-         RETURNING id`,
-        [req.user.id, ...manualValues(row)]
-      );
-      res.status(201).json({ id: String(rows[0].id), date: row.localDate });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  router.patch("/manual/:id", async (req, res, next) => {
-    try {
-      const db = requireDatabase(database);
-      const id = parseId(req.params.id);
-      if (!id) return res.status(404).json({ error: "Workout not found." });
-      const row = parseManualWorkout(req.body, req.user.time_zone);
-      const { rowCount } = await db.query(
-        `UPDATE manual_workouts SET
-           type_key = $3, category = $4, title = $5, start_time = $6, start_time_local = $7,
-           local_date = $8, duration_seconds = $9, distance_meters = $10,
-           elevation_gain_meters = $11, effort = $12, notes = $13, updated_at = NOW()
-         WHERE user_id = $1 AND id = $2`,
-        [req.user.id, id, ...manualValues(row)]
-      );
-      if (!rowCount) return res.status(404).json({ error: "Workout not found." });
-      res.json({ id, date: row.localDate });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  router.delete("/manual/:id", async (req, res, next) => {
-    try {
-      const id = parseId(req.params.id);
-      if (!id) return res.status(404).json({ error: "Workout not found." });
-      const { rowCount } = await requireDatabase(database).query(
-        "DELETE FROM manual_workouts WHERE user_id = $1 AND id = $2",
-        [req.user.id, id]
-      );
-      if (!rowCount) return res.status(404).json({ error: "Workout not found." });
-      res.status(204).end();
-    } catch (error) {
-      next(error);
-    }
-  });
+  addManualRoutes(router, { database });
 
   router.get("/garmin/status", async (req, res, next) => {
     try {
@@ -465,7 +352,12 @@ function createRouter({
 }
 
 module.exports = {
+  CATEGORY_ORDER,
+  RUN_TILE_TYPE_KEYS,
   buildCalendar,
+  ouraEntry,
+  monthRange,
+  requireDatabase,
   createRouter,
   daysBetween,
   setStretchCheck

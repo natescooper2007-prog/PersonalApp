@@ -28,6 +28,7 @@ const CARDS = [
     fields: [{ name: "apiKey", label: "Garmin key", secret: true }],
     check: "Sync now"
   },
+  { kind: "oura" },
   {
     kind: "recipe_site",
     title: "Recipe site",
@@ -225,19 +226,40 @@ export async function renderConnections(root, { api, setTitle, setBack }) {
     card.hidden = false;
   }
 
+  // What Google is used for, by the features that are on.
+  function calendarUses(status) {
+    const uses = [];
+    if (status?.school !== false) {
+      uses.push(el("p", { class: "st-hint" }, "Shows your classes in School and fills in course names. School only reads your calendar."));
+    }
+    if (status?.mealPlan) {
+      uses.push(el("p", { class: "st-hint" },
+        "Meal plan puts your meals in a separate \"Meals\" calendar the Hub creates, and can show when you're busy. It never changes your other calendars."));
+    }
+    if (status?.workoutPlan) {
+      uses.push(el("p", { class: "st-hint" },
+        "Plan Workouts puts planned workouts in a separate \"Workouts\" calendar the Hub creates. It never changes your other calendars."));
+    }
+    return uses;
+  }
+
   function calendarCard() {
     const status = data.connections.google_calendar;
     const form = el("section", { class: "card st-form st-conn", "data-kind": "google_calendar" },
       el("h2", { class: "st-card-title" }, "Google Calendar"),
-      el("p", { class: "st-hint" }, "Shows your classes in School and fills in course names. The Hub can only read your calendar."),
+      ...calendarUses(status),
       el("p", { class: "st-status", hidden: true }));
     if (!status?.configured) {
       form.append(el("p", { class: "st-hint st-warn" }, "Google Calendar isn't set up on the server (Google OAuth environment variables)."));
       return form;
     }
     if (status.connected) {
-      form.append(
+      const needsMeals = (status.mealPlan || status.workoutPlan) && status.canWriteMeals === false;
+      form.append(...[
         el("p", { class: "st-hint" }, icon("check"), "Connected."),
+        needsMeals && el("p", { class: "st-hint st-warn" },
+          status.mealPlan ? "Reconnect Google to allow meal planning." : "Reconnect Google to put planned workouts in your calendar."),
+        needsMeals && el("a", { class: "button button-primary", href: "/api/school/google/connect?return=settings" }, "Reconnect Google"),
         el("div", { class: "st-actions" }, el("button", {
           type: "button",
           class: "button button-secondary",
@@ -250,7 +272,8 @@ export async function renderConnections(root, { api, setTitle, setBack }) {
               flash("google_calendar", error.message, true);
             }
           }
-        }, "Disconnect")));
+        }, "Disconnect"))
+      ].filter(Boolean));
       return form;
     }
     form.append(
@@ -258,8 +281,10 @@ export async function renderConnections(root, { api, setTitle, setBack }) {
         icon("info"),
         el("p", {}, "Google will say it hasn't verified this app. That's expected for a small private app: tap ",
           el("strong", {}, "Advanced"), ", then ", el("strong", {}, "Go to … (unsafe)"),
-          ", and allow read-only calendar access. You can disconnect any time.")),
-      el("a", { class: "button button-primary", href: "/api/school/google/connect" }, "Connect Google Calendar"));
+          status.mealPlan || status.workoutPlan
+            ? ", and allow the calendar access it asks for. You can disconnect any time."
+            : ", and allow read-only calendar access. You can disconnect any time.")),
+      el("a", { class: "button button-primary", href: "/api/school/google/connect?return=settings" }, "Connect Google Calendar"));
     return form;
   }
 
@@ -317,9 +342,63 @@ export async function renderConnections(root, { api, setTitle, setBack }) {
     return form;
   }
 
+  // Oura: an OAuth sign-in (like Google Calendar). Only the workout scope is asked for.
+  const OURA_RESULTS = {
+    connected: ["Oura connected. Your workouts are syncing now.", false],
+    denied: ["Oura access wasn't allowed. Connect again and allow access to workouts.", true],
+    failed: ["Oura sign-in didn't finish. Try again in a moment.", true],
+    state: ["That Oura sign-in expired. Start again from here.", true]
+  };
+  const ouraResult = OURA_RESULTS[new URLSearchParams(location.search).get("oura")] || null;
+  if (ouraResult) history.replaceState(null, "", `${location.pathname}${location.hash}`);
+
+  function ouraCard() {
+    const status = data.connections.oura;
+    const form = el("section", { class: "card st-form st-conn", "data-kind": "oura" },
+      el("h2", { class: "st-card-title" }, "Oura"),
+      el("p", { class: "st-hint" }, "Your Oura workouts in Plan Workouts, synced every hour. The Hub only asks for workouts, and Oura data is never sent to Claude."),
+      el("p", { class: `st-status${ouraResult?.[1] ? " is-error" : ""}`, hidden: !ouraResult }, ouraResult?.[0] || ""));
+    if (!status?.configured) {
+      form.append(el("p", { class: "st-hint st-warn" }, "Oura isn't set up on the server (OURA_CLIENT_ID, OURA_CLIENT_SECRET and OURA_REDIRECT_URI)."));
+      return form;
+    }
+    const connect = (label) => el("a", { class: "button button-primary", href: "/api/plan-workouts/oura/connect" }, label);
+    if (!status.connected) {
+      form.append(connect("Connect Oura"));
+      return form;
+    }
+    const synced = status.lastSyncedAt
+      ? `Last sync ${new Date(status.lastSyncedAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}.`
+      : "Not synced yet.";
+    form.append(...[
+      status.reconnect
+        ? el("p", { class: "st-hint st-warn", role: "alert" }, status.message)
+        : el("p", { class: "st-hint" }, icon("check"), `Connected. ${synced}`),
+      !status.reconnect && status.error ? el("p", { class: "st-hint st-warn", role: "alert" }, status.message) : null,
+      el("div", { class: "st-actions" },
+        status.reconnect ? connect("Reconnect Oura") : null,
+        el("button", {
+          type: "button",
+          class: "button button-secondary",
+          onclick: async () => {
+            try {
+              await api.delete("/api/plan-workouts/oura");
+              data = await api.get(API);
+              draw();
+            } catch (error) {
+              flash("oura", error.message, true);
+            }
+          }
+        }, "Disconnect")),
+      el("p", { class: "muted st-hint" }, "Disconnecting keeps the workouts already brought in.")
+    ].filter(Boolean));
+    return form;
+  }
+
   function draw() {
     const cards = CARDS.filter((card) => card.kind in data.connections).map((card) => {
       if (card.kind === "google_calendar") return calendarCard();
+      if (card.kind === "oura") return ouraCard();
       if (card.kind === "email_intake") return intakeCard();
       return formCard(card);
     });

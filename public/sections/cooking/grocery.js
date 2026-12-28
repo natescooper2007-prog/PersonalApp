@@ -6,6 +6,7 @@ import { icon } from "../../js/icons.js";
 import { copyButton, manualCopyPanel } from "./copy.js";
 import { groceryText } from "./text-format.js";
 import { createSometimes } from "./sometimes.js";
+import { createMealPlan } from "./meal-plan.js";
 
 function setChildren(node, ...children) {
   node.replaceChildren(...children.flat().filter((child) => child !== null && child !== undefined && child !== false));
@@ -19,6 +20,7 @@ export function renderGrocery(root, { api, has = () => true }) {
   // The grocery list and the Sometimes / Costco lists are separate features.
   const groceryOn = has("cooking.grocery");
   const keptOn = has("cooking.sometimes");
+  const mealPlanOn = has("cooking.mealplan");
   const state = {
     data: null,
     loadError: null,
@@ -49,7 +51,12 @@ export function renderGrocery(root, { api, has = () => true }) {
   };
   const sometimes = createSometimes({ ...keptListOptions, list: "sometimes" });
   const costco = createSometimes({ ...keptListOptions, list: "costco" });
+  // The week's meal plan sits on top; adding its ingredients refreshes the list below.
+  const mealPlan = mealPlanOn
+    ? createMealPlan({ api, onGroceriesAdded: () => { if (groceryOn) load({ quiet: true }).then(draw); } })
+    : null;
   root.replaceChildren(el("div", { class: "ck-grocery-page" },
+    mealPlan ? mealPlan.node : null,
     groceryOn ? body : null, keptOn ? sometimes.node : null, keptOn ? costco.node : null));
 
   function say(text, type = "info") {
@@ -357,6 +364,7 @@ export function renderGrocery(root, { api, has = () => true }) {
   }
 
   draw();
+  mealPlan?.start();
   if (groceryOn) load().then(draw);
   if (keptOn) {
     sometimes.load();
@@ -373,6 +381,7 @@ export function renderGrocery(root, { api, has = () => true }) {
 
   return () => {
     disposed = true;
+    mealPlan?.dispose();
     sometimes.dispose();
     costco.dispose();
     document.removeEventListener("visibilitychange", onVisible);

@@ -7,13 +7,20 @@ const express = require("express");
 const { createDatabase } = require("./core/database");
 const { createUserStore } = require("./core/user-store");
 const { createAuth, publicUser } = require("./core/auth");
-const { SECTIONS, apiFeature, pageFeature, publicRegistry, sectionRouters } = require("./core/features");
+const { SECTIONS, apiFeature, featuresNeeding, pageFeature, publicRegistry, sectionRouters } = require("./core/features");
+const { createGoogleCalendarService } = require("./core/google-calendar");
+const { addGoogleRoutes } = require("./sections/school/google-routes");
 const time = require("./core/time");
 const { startBrightspaceScheduler } = require("./core/brightspace-sync");
 const { createEmailWebhookRouter } = require("./sections/school/email-webhook");
 const { createGarminService, startGarminScheduler } = require("./core/garmin-sync");
 const { startApplicationsSheetScheduler } = require("./core/work-applications-sync");
 const { startGroceryClearScheduler } = require("./core/grocery-clear");
+const { createOuraService, startOuraScheduler } = require("./core/oura-sync");
+const { createMealSync, startMealSyncScheduler } = require("./core/meal-sync");
+const { createWorkoutPlanSync, startWorkoutPlanSyncScheduler } = require("./core/workout-plan-sync");
+const { recipeUrlResolver } = require("./sections/cooking/routes");
+const { createOuraCallbackRouter } = require("./sections/plan-workouts/routes");
 const { createConnections } = require("./core/connections");
 const { moveEnvToOwner } = require("./core/connections-env");
 const { AccountError, inviteStatus, joinWithInvite } = require("./core/accounts");
@@ -68,12 +75,23 @@ function createApp({
   sections = sectionRouters(),
   emailExtractor,
   garminService,
+  ouraService,
+  googleCalendarService,
+  mealSyncService,
+  workoutSyncService,
   connections = database ? createConnections({ database }) : null,
   joinLimit = 10,
   now
 } = {}) {
   const app = express();
   const garmin = garminService || createGarminService({ database, connections });
+  const oura = ouraService || createOuraService({ database });
+  // One Google client and one Meals sync (its per-person queue) for the routes and the timer.
+  const googleCalendar = googleCalendarService || createGoogleCalendarService({ database });
+  const mealSync = mealSyncService || (database
+    ? createMealSync({ database, googleCalendar, recipeUrlFor: recipeUrlResolver(connections) })
+    : null);
+  const workoutSync = workoutSyncService || (database ? createWorkoutPlanSync({ database, googleCalendar }) : null);
   const clock = () => new Date(now ? now() : Date.now());
   const joins = createRateLimiter({ max: joinLimit, windowMs: 60 * 60 * 1000, ...(now && { now }) });
   const auth = createAuth({
@@ -216,6 +234,34 @@ function createApp({
     }
   });
 
+  // Google sign-in (/api/school/google/…, the registered redirect URI) for anyone with a feature
+  // that uses Google Calendar: School's calendar or Cooking's Meal plan.
+  const googleFeatures = featuresNeeding("google_calendar");
+  app.use("/api/school/google", async (req, res, next) => {
+    try {
+      const { on } = await req.features();
+      if (!googleFeatures.some((id) => on.has(id))) return res.status(404).json({ error: "Not found." });
+      return next();
+    } catch (error) {
+      return next(error);
+    }
+  }, addGoogleRoutes(express.Router(), {
+    googleCalendar,
+    secureCookies: secureCookies ?? process.env.NODE_ENV === "production",
+    prefix: ""
+  }));
+
+  // Oura's redirect URI (/api/oura/callback) sits outside /api/plan-workouts; same gate.
+  app.use("/api/oura", async (req, res, next) => {
+    try {
+      const { on } = await req.features();
+      if (!on.has("plan-workouts") || !on.has("plan-workouts.oura")) return res.status(404).json({ error: "Not found." });
+      return next();
+    } catch (error) {
+      return next(error);
+    }
+  }, createOuraCallbackRouter({ database, oura, ...(secureCookies !== undefined && { secureCookies }) }));
+
   for (const section of sections) {
     if (section.createRouter) {
       // A section or part that's off for this person (or Admin, for members) answers 404.
@@ -234,7 +280,9 @@ function createApp({
         database,
         ...(connections && { connections }),
         ...(section.id === "workouts" && { garmin }),
-        ...(section.id === "settings" && { auth, garmin }),
+        ...(section.id === "cooking" && { googleCalendar, mealSync }),
+        ...(section.id === "plan-workouts" && { oura, googleCalendar, workoutSync, ...(secureCookies !== undefined && { secureCookies }) }),
+        ...(section.id === "settings" && { auth, garmin, oura, googleCalendar }),
         ...(section.id === "admin" && now && { now })
       }));
     }
@@ -282,7 +330,14 @@ if (require.main === module) {
   const database = createDatabase();
   const connections = createConnections({ database });
   const garmin = createGarminService({ database, connections });
-  const app = createApp({ database, connections, garminService: garmin });
+  const oura = createOuraService({ database });
+  const googleCalendar = createGoogleCalendarService({ database });
+  const mealSync = createMealSync({ database, googleCalendar, recipeUrlFor: recipeUrlResolver(connections) });
+  const workoutSync = createWorkoutPlanSync({ database, googleCalendar });
+  const app = createApp({
+    database, connections, garminService: garmin, ouraService: oura, googleCalendarService: googleCalendar,
+    mealSyncService: mealSync, workoutSyncService: workoutSync
+  });
   const port = Number(process.env.PORT) || 3000;
   app.listen(port, async () => {
     console.log(`Personal hub listening on http://localhost:${port}`);
@@ -295,6 +350,9 @@ if (require.main === module) {
     // Each job runs for everyone who has that connection, one person after another.
     startBrightspaceScheduler({ database, connections });
     startGarminScheduler({ service: garmin });
+    startOuraScheduler({ service: oura });
+    startMealSyncScheduler({ service: mealSync });
+    startWorkoutPlanSyncScheduler({ service: workoutSync });
     startApplicationsSheetScheduler({ database, connections });
     startGroceryClearScheduler({ database, connections });
   });

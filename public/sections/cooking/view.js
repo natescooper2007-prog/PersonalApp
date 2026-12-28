@@ -26,7 +26,7 @@ export async function render(root, ctx) {
   const has = ctx.has || (() => true);
   const modes = MODES.filter(([value]) => value === "board"
     ? has("cooking.board")
-    : has("cooking.grocery") || has("cooking.sometimes"));
+    : has("cooking.grocery") || has("cooking.sometimes") || has("cooking.mealplan"));
   let mode = sessionStorage.getItem(MODE_KEY) === "board" ? "board" : "grocery";
   if (!modes.some(([value]) => value === mode)) mode = modes[0]?.[0] || "none";
   let cleanup = null;

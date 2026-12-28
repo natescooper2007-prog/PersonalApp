@@ -39,7 +39,7 @@ const FEATURES = [
     setup: { kind: "brightspace", text: "Connect your myCourses calendar" },
     description: "Brings in Brightspace due dates every hour." },
   { id: "school.calendar", parent: "school", title: "Google Calendar", icon: "calendar", defaultOn: true,
-    api: ["google", "schedule"], connections: ["google_calendar"], claude: ["course_review"],
+    api: ["schedule"], connections: ["google_calendar"], claude: ["course_review"],
     setup: { kind: "google_calendar", text: "Connect Google Calendar for your class schedule" },
     description: "Shows your classes and fills in course names." },
   { id: "school.syllabus", parent: "school", title: "Syllabus upload", icon: "book", defaultOn: false,
@@ -65,6 +65,10 @@ const FEATURES = [
 
   { id: "cooking", title: "Cooking", icon: "cooking", module: "cooking", route: "/cooking", defaultOn: false,
     description: "Grocery list and recipe board." },
+  { id: "cooking.mealplan", parent: "cooking", title: "Meal plan", icon: "calendar", defaultOn: false,
+    api: ["meals", "meal-settings"], connections: ["recipe_site", "google_calendar"],
+    setup: { kind: "google_calendar", text: "Connect Google to put your meal plan in a Meals calendar" },
+    description: "A weekly planner above the grocery list, synced with a Meals calendar in Google." },
   { id: "cooking.grocery", parent: "cooking", title: "Grocery list", icon: "cooking", defaultOn: false,
     api: ["grocery"], connections: ["recipe_site"], claude: ["grocery"],
     setup: { kind: "recipe_site", text: "Connect your recipe site for the grocery list" },
@@ -126,6 +130,26 @@ const FEATURES = [
     setup: { kind: "portfolio", text: "Connect your portfolio site for resumes" },
     description: "One-page resumes tailored to a job from your portfolio." },
 
+  // Plan Workouts: the Workouts calendar without quick logs, with Oura instead of Garmin.
+  // Manual workouts are the same rows (manual_workouts) in both sections.
+  { id: "plan-workouts", title: "Plan Workouts", icon: "calendar", module: "plan-workouts", route: "/plan-workouts", subpages: true, defaultOn: false,
+    description: "Plan workouts ahead, log them, and see days since and your Oura workouts." },
+  { id: "plan-workouts.log", parent: "plan-workouts", title: "Calendar and manual workouts", icon: "edit", base: true,
+    pages: ["/log"], api: ["calendar", "manual"],
+    description: "Month calendar, days since and workouts you log by hand." },
+  { id: "plan-workouts.plan", parent: "plan-workouts", title: "Planned workouts", icon: "calendar", base: true,
+    pages: ["/plan"], api: ["planned"], connections: ["google_calendar"],
+    setup: { kind: "google_calendar", text: "Connect Google to put planned workouts in a Workouts calendar" },
+    description: "Plan workouts ahead, repeat them weekly and sync them with a Workouts calendar in Google." },
+  { id: "plan-workouts.oura", parent: "plan-workouts", title: "Oura", icon: "sync", defaultOn: false,
+    api: ["oura"], connections: ["oura"],
+    setup: { kind: "oura", text: "Connect Oura to bring in your workouts" },
+    description: "Brings in your Oura workouts every hour. Never sent to Claude." },
+
+  { id: "shopping", title: "Shopping", icon: "bag", module: "shopping", route: "/shopping", subpages: true, defaultOn: false,
+    claude: ["shopping"],
+    description: "Brands you like, by category, from your own notes." },
+
   // feature:new adds new sections above this line (so Settings and Admin stay last).
 
   { id: "settings", title: "Settings", icon: "settings", module: "settings", route: "/settings", subpages: true, system: "always",
@@ -175,6 +199,8 @@ function pageFeature(pathname) {
 function featuresNeeding(kind) {
   return FEATURES.filter((feature) => feature.connections?.includes(kind)).map((feature) => feature.id);
 }
+// Connections that are an OAuth sign-in (oauth_connections) rather than a saved key.
+const OAUTH_KINDS = ["google_calendar", "oura"];
 const CONNECTION_KINDS = [...new Set(FEATURES.flatMap((feature) => feature.connections || []))];
 
 // Claude counter -> the features that use it (a call is allowed if any of them is on).
@@ -207,6 +233,7 @@ function publicRegistry() {
 module.exports = {
   CHOOSABLE,
   CONNECTION_KINDS,
+  OAUTH_KINDS,
   FEATURES,
   NAV_SIZE,
   PARTS,

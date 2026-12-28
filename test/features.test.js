@@ -9,7 +9,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const {
-  CHOOSABLE, CONNECTION_KINDS, FEATURES, PINNABLE, SECTIONS, apiFeature, pageFeature, publicRegistry
+  CHOOSABLE, CONNECTION_KINDS, FEATURES, OAUTH_KINDS, PINNABLE, SECTIONS, apiFeature, featuresNeeding, pageFeature, publicRegistry
 } = require("../core/features");
 const { checkNav, computeAccess, fillNav } = require("../core/feature-access");
 const { KINDS } = require("../core/connections");
@@ -35,13 +35,13 @@ test("registry: unique ids, parents first, real views and routers, known connect
       assert.ok(fs.existsSync(path.join(ROOT, "public", "sections", feature.id, "view.js")), `${feature.id} needs a view`);
       if (feature.module) assert.equal(typeof require(path.join(ROOT, "sections", feature.module)).createRouter({ database: null }), "function");
     }
-    for (const kind of feature.connections || []) assert.ok(kind === "google_calendar" || KINDS.includes(kind), `${feature.id}: ${kind}`);
+    for (const kind of feature.connections || []) assert.ok(OAUTH_KINDS.includes(kind) || KINDS.includes(kind), `${feature.id}: ${kind}`);
     for (const counter of feature.claude || []) assert.ok(CLAUDE_COUNTERS[counter], `${feature.id}: ${counter}`);
     if (feature.setup) assert.ok(feature.connections.includes(feature.setup.kind));
     seen.add(feature.id);
   }
   assert.ok(!all.includes("more"), "'more' is the More tab");
-  assert.deepEqual([...CONNECTION_KINDS].sort(), [...KINDS, "google_calendar"].sort(), "every connection belongs to a feature");
+  assert.deepEqual([...CONNECTION_KINDS].sort(), [...KINDS, ...OAUTH_KINDS].sort(), "every connection belongs to a feature");
   // No two parts of a section claim the same API path.
   for (const section of SECTIONS) {
     const claimed = FEATURES.filter((f) => f.parent === section.id).flatMap((f) => f.api || []);
@@ -166,6 +166,11 @@ test("a feature that's off answers 404 on every one of its API routes and pages;
       const allowed = on.has(id) && on.has(id.split(".")[0]);
       assert.equal((await sam.get(page)).status, allowed ? 200 : 404, `${label}: page ${page}`);
     }
+    // Google sign-in is shared by every feature that uses Google (School's calendar, Meal plan).
+    const google = featuresNeeding("google_calendar").some((id) => on.has(id) && on.has(id.split(".")[0]));
+    const googleStatus = await sam.get("/api/school/google/status");
+    if (google) assert.notEqual(googleStatus.status, 404, `${label}: Google sign-in should be on`);
+    else assert.equal(googleStatus.status, 404, `${label}: Google sign-in should be off`);
     // Ideas share Home's table but are their own feature.
     assert.equal((await sam.get("/api/home/todos?list=ideas")).status, on.has("ideas") ? 200 : 404, `${label}: ideas`);
     assert.equal((await sam.post("/api/home/todos", { list: "ideas", title: "x" })).status, on.has("ideas") ? 201 : 404, `${label}: new idea`);
@@ -293,7 +298,7 @@ test("the registry drives Connections, Get started, the Claude counters and the 
   const sam = await invited(ann, "sam");
   const kinds = async (who) => Object.keys((await who.get("/api/settings/connections")).body.connections).sort();
   assert.deepEqual(await kinds(sam), ["brightspace", "google_calendar"], "only the cards Sam's features need");
-  assert.deepEqual(await kinds(ann), [...KINDS, "google_calendar"].sort());
+  assert.deepEqual(await kinds(ann), [...KINDS, ...OAUTH_KINDS].sort());
   assert.equal((await sam.put("/api/settings/connections/garmin", { apiKey: "abc" })).status, 404);
   assert.equal((await sam.post("/api/settings/connections/email_intake/token")).status, 404);
 
@@ -363,10 +368,14 @@ test("migration 030 moves the old section lists: members keep what they had, own
   assert.deepEqual(SECTIONS.filter((s) => member.on.has(s.id)).map((s) => s.id), ["home", "school", "cooking", "settings"]);
   assert.ok(member.on.has("cooking.grocery") && member.on.has("school.syllabus"), "sections were all-or-nothing");
   const old = await access(3, "member");
-  assert.ok(EVERYTHING.every((id) => old.on.has(id)), "members from before (no list) had everything");
+  // Everything that existed when 030 ran; features added since stay off for them (defaultOn false).
+  const sql030 = fs.readFileSync(path.join(dir, files.find((name) => name.startsWith("030"))), "utf8");
+  const known = EVERYTHING.filter((id) => sql030.includes(`'${id}'`));
+  assert.ok(known.length > 20 && known.every((id) => old.on.has(id)), "members from before (no list) had everything");
+  assert.ok(EVERYTHING.filter((id) => !known.includes(id)).every((id) => !old.on.has(id)), "newer features aren't given by 030");
   const owner2 = await access(4, "owner");
   assert.ok(EVERYTHING.every((id) => owner2.granted.has(id)), "owners are given everything");
-  assert.deepEqual(SECTIONS.filter((s) => owner2.on.has(s.id) && !s.system).map((s) => s.id), ["school", "workouts", "ideas"], "what they'd hidden stays hidden");
+  assert.deepEqual(SECTIONS.filter((s) => owner2.on.has(s.id) && !s.system && known.includes(s.id)).map((s) => s.id), ["school", "workouts", "ideas"], "what they'd hidden stays hidden");
   assert.deepEqual(owner2.nav, ["school", "workouts", "ideas"]);
   await db.close();
 });

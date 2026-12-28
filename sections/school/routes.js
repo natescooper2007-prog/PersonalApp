@@ -1,5 +1,4 @@
 // School course and deadline APIs, including manual entry and syllabus review.
-const crypto = require("node:crypto");
 const express = require("express");
 const {
   addDays,
@@ -37,8 +36,6 @@ const { createCourseReviewer } = require("../../core/course-review");
 
 const DEADLINE_TYPES = new Set(["midterm", "lab", "assignment", "other"]);
 const DEADLINE_STATUSES = new Set(["pending", "approved", "done"]);
-const GOOGLE_STATE_COOKIE = "hub_google_oauth_state";
-const GOOGLE_STATE_TTL_SECONDS = 10 * 60;
 
 function badRequest(message) {
   return Object.assign(new Error(message), { status: 400 });
@@ -58,34 +55,6 @@ function parseId(value, label = "ID") {
     throw badRequest(`${label} is invalid.`);
   }
   return value;
-}
-
-function parseCookies(header = "") {
-  const cookies = new Map();
-  for (const part of header.split(";")) {
-    const separator = part.indexOf("=");
-    if (separator < 0) continue;
-    cookies.set(part.slice(0, separator).trim(), part.slice(separator + 1).trim());
-  }
-  return cookies;
-}
-
-function stateMatches(queryState, cookieState) {
-  if (typeof queryState !== "string" || typeof cookieState !== "string") return false;
-  const query = Buffer.from(queryState);
-  const cookie = Buffer.from(cookieState);
-  return query.length === cookie.length && crypto.timingSafeEqual(query, cookie);
-}
-
-function googleStateCookie(state, secureCookies, maxAge) {
-  return [
-    `${GOOGLE_STATE_COOKIE}=${encodeURIComponent(state)}`,
-    "Path=/api/school/google",
-    "HttpOnly",
-    "SameSite=Lax",
-    `Max-Age=${maxAge}`,
-    ...(secureCookies ? ["Secure"] : [])
-  ].join("; ");
 }
 
 function calendarEventValue(event, timeZone) {
@@ -502,71 +471,10 @@ function createRouter({
   syllabusExtractor = extractSyllabusDeadlines,
   logger = console,
   courseReviewer = createCourseReviewer(),
-  googleCalendar = createGoogleCalendarService({ database, courseReviewer }),
-  secureCookies = process.env.NODE_ENV === "production"
+  googleCalendar = createGoogleCalendarService({ database, courseReviewer })
 } = {}) {
+  // Google sign-in (/google/…) is mounted by server.js for every feature that uses Google.
   const router = express.Router();
-
-  router.get("/google/connect", (req, res, next) => {
-    try {
-      const state = crypto.randomBytes(32).toString("base64url");
-      const url = googleCalendar.authorizationUrl(state);
-      res.setHeader("Set-Cookie", googleStateCookie(state, secureCookies, GOOGLE_STATE_TTL_SECONDS));
-      return res.redirect(302, url);
-    } catch (error) {
-      if (error.status) return res.status(error.status).type("text").send(error.message);
-      return next(error);
-    }
-  });
-
-  router.get("/google/callback", async (req, res, next) => {
-    const clearStateCookie = () => {
-      res.setHeader("Set-Cookie", googleStateCookie("", secureCookies, 0));
-    };
-    const stateCookie = parseCookies(req.headers.cookie).get(GOOGLE_STATE_COOKIE);
-    if (!stateMatches(req.query.state, stateCookie)) {
-      clearStateCookie();
-      return res.status(400).type("text").send("Google authorization state check failed. Restart the connection.");
-    }
-    if (req.query.error) {
-      clearStateCookie();
-      return res.redirect(303, "/school?calendar=denied");
-    }
-    if (typeof req.query.code !== "string" || !req.query.code) {
-      clearStateCookie();
-      return res.status(400).type("text").send("Google did not return an authorization code.");
-    }
-
-    try {
-      await googleCalendar.connectUser(req.user.id, req.query.code);
-      clearStateCookie();
-      return res.redirect(303, "/school?calendar=connected");
-    } catch (error) {
-      clearStateCookie();
-      logger.error("Google Calendar authorization failed.", error.status || error.code || "unknown");
-      if (error.status === 503 || error.status === 400) {
-        return res.redirect(303, "/school?calendar=configuration-error");
-      }
-      return res.redirect(303, "/school?calendar=error");
-    }
-  });
-
-  router.get("/google/status", async (req, res, next) => {
-    try {
-      res.json(await googleCalendar.getStatus(req.user.id));
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  router.delete("/google", async (req, res, next) => {
-    try {
-      await googleCalendar.disconnect(req.user.id);
-      res.status(204).end();
-    } catch (error) {
-      next(error);
-    }
-  });
 
   router.get("/calendar/classes", async (req, res, next) => {
     try {

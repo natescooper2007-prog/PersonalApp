@@ -10,6 +10,7 @@ const {
 } = require("../core/google-calendar");
 const { createTokenCrypto } = require("../core/token-crypto");
 const { createRouter } = require("../sections/school/routes");
+const { addGoogleRoutes } = require("../sections/school/google-routes");
 const { today } = require("../core/time");
 
 const NOW = Date.parse("2026-12-18T04:30:00.000Z");
@@ -185,7 +186,7 @@ test("Google OAuth requests offline Calendar read-only access and encrypts refre
   assert.notEqual(dbState.connection.access_token_encrypted, "access-token-secret");
   assert.notEqual(dbState.connection.refresh_token_encrypted, "refresh-token-secret");
   assert.equal(dbState.connection.scopes[0], GOOGLE_CALENDAR_SCOPE);
-  assert.deepEqual(await service.getStatus(7), { configured: true, connected: true });
+  assert.deepEqual(await service.getStatus(7), { configured: true, connected: true, canWriteMeals: false });
 
   const classNames = await service.discoverCourses(7, "America/Toronto", "2026-12-17");
   assert.deepEqual(classNames, ["COMP 202", "MATH 262"]);
@@ -263,10 +264,20 @@ test("Google callback requires the state cookie and returns to School after conn
     async discoverCourses() { return []; },
     async listEvents() { return []; }
   };
-  const base = await startSchoolServer(t, {
-    database: { async query() { return { rows: [] }; } },
-    googleCalendar
+  const scopes = [];
+  googleCalendar.authorizationUrl = (state, { meals } = {}) => { scopes.push(meals); return `https://accounts.google.test/auth?state=${state}`; };
+  // The sign-in routes server.js mounts for every feature that uses Google.
+  const app = express();
+  let on = new Set(["school", "school.calendar"]);
+  app.use((req, _res, next) => {
+    req.user = { id: 7, time_zone: "America/Toronto" };
+    req.features = async () => ({ on });
+    next();
   });
+  app.use("/api/school/google", addGoogleRoutes(express.Router(), { googleCalendar, secureCookies: false, logger: { error() {} } }));
+  const server = await new Promise((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}/api/school`;
 
   const connect = await fetch(`${base}/google/connect`, { redirect: "manual" });
   assert.equal(connect.status, 302);
@@ -290,6 +301,18 @@ test("Google callback requires the state cookie and returns to School after conn
   assert.equal(callback.status, 303);
   assert.equal(callback.headers.get("location"), "/school?calendar=connected");
   assert.deepEqual(calls, [{ userId: 7, code: "one-time-code" }]);
+
+  // Meal plan on: Google is asked for the Meals calendar too, and it comes back where it started.
+  on = new Set(["cooking", "cooking.mealplan"]);
+  const fromCooking = await fetch(`${base}/google/connect?return=cooking`, { redirect: "manual" });
+  assert.equal(fromCooking.status, 302);
+  assert.deepEqual(scopes, [false, true]);
+  const cookingState = new URL(fromCooking.headers.get("location")).searchParams.get("state");
+  const back = await fetch(`${base}/google/callback?state=${encodeURIComponent(cookingState)}&code=two`, {
+    headers: { Cookie: fromCooking.headers.get("set-cookie").split(";")[0] }, redirect: "manual"
+  });
+  assert.equal(back.status, 303);
+  assert.match(back.headers.get("location"), /^\/cooking/);
 });
 
 test("Google schedule uses local today and Monday-based week boundaries", async (t) => {

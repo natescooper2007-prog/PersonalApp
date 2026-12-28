@@ -14,7 +14,8 @@ export const CATEGORY_LABELS = {
 export const SOURCE_LABELS = {
   garmin: "Garmin",
   "quick-log": "Quick log",
-  manual: "Manual"
+  manual: "Manual",
+  oura: "Oura"
 };
 
 const TYPE_ICONS = [

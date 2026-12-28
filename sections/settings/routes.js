@@ -24,6 +24,7 @@ const { PortfolioError, loadPortfolio } = require("../../core/portfolio");
 const { tabName } = require("../../core/work-sync");
 const { createGoogleCalendarService } = require("../../core/google-calendar");
 const { createGarminService } = require("../../core/garmin-sync");
+const { createOuraService } = require("../../core/oura-sync");
 
 // A connection card shows only while a feature that needs it (core/features.js) is on.
 const shownFor = (on) => (kind) => featuresNeeding(kind).some((id) => on.has(id));
@@ -40,6 +41,7 @@ function createRouter({
   connections = database ? createConnections({ database }) : null,
   garmin = database ? createGarminService({ database, connections }) : null,
   googleCalendar = database ? createGoogleCalendarService({ database }) : null,
+  oura = database ? createOuraService({ database }) : null,
   checks = {}
 } = {}) {
   const router = express.Router();
@@ -130,9 +132,21 @@ function createRouter({
     let calendarConnected = true;
     if (FEATURES.some((feature) => feature.setup?.kind === "google_calendar" && on.has(feature.id))) {
       try {
-        calendarConnected = googleCalendar ? (await googleCalendar.getStatus(req.user.id)).connected : true;
+        const status = googleCalendar ? await googleCalendar.getStatus(req.user.id) : null;
+        // Meal plan also needs Google's permission for the Meals calendar.
+        calendarConnected = !status || (status.connected &&
+          (!(on.has("cooking.mealplan") || on.has("plan-workouts.plan")) || status.canWriteMeals !== false));
       } catch {
         calendarConnected = true; // Unknown: don't nag.
+      }
+    }
+    let ouraConnected = true;
+    if (oura && on.has("plan-workouts.oura")) {
+      try {
+        const status = await oura.getStatus(req.user.id);
+        ouraConnected = !status.configured || (status.connected && !status.reconnect);
+      } catch {
+        ouraConnected = true; // Unknown: don't nag.
       }
     }
     const dismissed = await dismissedKinds(req.user.id);
@@ -140,7 +154,9 @@ function createRouter({
     for (const feature of FEATURES) {
       const setup = feature.setup;
       if (!setup || !on.has(feature.id) || dismissed.has(setup.kind)) continue;
-      const done = setup.kind === "google_calendar" ? calendarConnected : saved[setup.kind]?.saved;
+      const done = setup.kind === "google_calendar" ? calendarConnected
+        : setup.kind === "oura" ? ouraConnected
+          : saved[setup.kind]?.saved;
       if (done) continue;
       const name = `${getFeature(feature.parent)?.title || feature.title} · ${feature.title}`;
       const item = items.get(setup.kind);
@@ -170,7 +186,8 @@ function createRouter({
   // ---- Connections ----
 
   async function connectionsPayload(req) {
-    const show = shownFor((await req.features()).on);
+    const { on } = await req.features();
+    const show = shownFor(on);
     const saved = await connections.list(req.user.id);
     let calendar = { configured: false, connected: false };
     try {
@@ -178,12 +195,23 @@ function createRouter({
     } catch {
       // Calendar status is shown as unknown below.
     }
+    let ouraStatus = { configured: false, connected: false };
+    try {
+      if (oura && show("oura")) ouraStatus = await oura.getStatus(req.user.id);
+    } catch {
+      // Shown as not set up below.
+    }
     return {
       serviceAccountEmail: serviceAccountEmail(),
       webhookUrl: `${req.protocol}://${req.get("host")}/api/school/email/webhook`,
       connections: Object.fromEntries([
         ...KINDS.filter(show).map((kind) => [kind, saved[kind]]),
-        ...(show("google_calendar") ? [["google_calendar", calendar]] : [])
+        ...(show("google_calendar")
+          ? [["google_calendar", {
+            ...calendar, school: on.has("school"), mealPlan: on.has("cooking.mealplan"), workoutPlan: on.has("plan-workouts.plan")
+          }]]
+          : []),
+        ...(show("oura") ? [["oura", ouraStatus]] : [])
       ])
     };
   }

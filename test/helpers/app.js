@@ -19,12 +19,14 @@ let passwordHash;
 // No network and no Claude in these tests.
 const STUBS = {
   school: { courseReviewer: null, syllabusExtractor: async () => [], pdfTextExtractor: async () => "text" },
-  cooking: { categorizeNames: null },
+  cooking: { categorizeNames: null, autoSyncMeals: false },
   work: { extractor: null, picker: null, postingFetcher: async () => { throw new PostingError("No network in tests."); } },
-  dragonvale: { fetchImpl: async () => { throw new Error("No network in tests."); } }
+  dragonvale: { fetchImpl: async () => { throw new Error("No network in tests."); } },
+  shopping: { parser: null },
+  "plan-workouts": { autoSyncPlans: false }
 };
 const sections = sectionRouters().map((section) =>
-  ({ ...section, createRouter: (deps) => section.createRouter({ ...deps, ...STUBS[section.id] }) }));
+  ({ ...section, createRouter: (deps) => section.createRouter({ ...STUBS[section.id], ...deps }) }));
 // What a new account gets: each feature's defaultOn (and the base parts of those sections).
 const DEFAULT_ON = FEATURES.filter((f) => f.system === "always" || (f.defaultOn && !f.parent) ||
   (f.parent && FEATURES.find((p) => p.id === f.parent).defaultOn && (f.base || f.defaultOn))).map((f) => f.id).sort();
@@ -42,8 +44,9 @@ async function start(t, options = {}) {
   const connections = createConnections({ database, encryptionKey: KEY });
   const clock = { now: START };
   const app = createApp({
-    database, sessionSecret: SECRET, secureCookies: false, sections, connections,
-    now: () => clock.now, joinLimit: options.joinLimit ?? 500
+    database, sessionSecret: SECRET, secureCookies: false, sections: options.sections || sections, connections,
+    now: () => clock.now, joinLimit: options.joinLimit ?? 500,
+    ...(options.ouraService && { ouraService: options.ouraService(database) })
   });
   const server = await new Promise((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
   t.after(() => new Promise((resolve) => server.close(resolve)));

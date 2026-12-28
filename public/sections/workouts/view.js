@@ -1,5 +1,7 @@
 // Workouts: quick log, days since, a history calendar and Garmin sync.
 // Sub-pages: /workouts/log (new manual workout) and /workouts/log/<id> (edit one).
+// Plan Workouts (public/sections/plan-workouts/view.js) renders this same page through
+// renderWorkoutsPage with its own paths, no quick log, its own tiles and Oura instead of Garmin.
 import { el, formatLocalDate } from "../../js/ui.js";
 import { icon } from "../../js/icons.js";
 import { addSwipe, calendarGrid, categoryLegend } from "./calendar.js";
@@ -91,10 +93,36 @@ function sourceChip(source) {
   return el("span", { class: `chip wk-chip-${source}` }, SOURCE_LABELS[source]);
 }
 
-function renderMain(root, { api, navigate, has = () => true }) {
-  // Manual workouts and Garmin are separate features; their controls hide when off.
-  const manualOn = has("workouts.manual");
-  const garminOn = has("workouts.garmin");
+// The Workouts section's own page.
+function workoutsConfig(has) {
+  return {
+    base: "/workouts",
+    apiBase: "/api/workouts",
+    quickLog: true,
+    sinceTiles: SINCE_TILES,
+    // Manual workouts and Garmin are separate features; their controls hide when off.
+    manualOn: has("workouts.manual"),
+    sync: has("workouts.garmin") ? garminSync : null
+  };
+}
+
+const garminSync = {
+  key: "garmin",
+  title: "Garmin",
+  path: "/api/workouts/garmin/sync",
+  notConnected: () => el("span", { class: "muted" }, "Not connected. ",
+    el("a", { href: "/settings/connections#garmin" }, "Add your Garmin key in Settings"), "."),
+  done: (result) => `Garmin synced: ${result.added} new ${result.added === 1 ? "activity" : "activities"}.`
+};
+
+function renderMain(root, { api, navigate, has = () => true }, config) {
+  const { base, apiBase, quickLog, sinceTiles, manualOn, sync } = config;
+  // Sync sources shown in the sync row (Workouts: Garmin; Plan Workouts: Oura and Google).
+  const syncs = config.syncs || (sync ? [sync] : []);
+  const garminOn = syncs.length > 0;
+  // Plan Workouts: calendar first, then the buttons, sync row, monthly totals and Days since.
+  const planLayout = config.layout === "plan";
+  const planned = config.planned || null;
   const toast = createToast();
   const state = {
     overview: null,
@@ -112,20 +140,21 @@ function renderMain(root, { api, navigate, has = () => true }) {
   // long-press must not replace the button that is being pressed).
   const noteSlot = el("div", { class: "wk-note-slot" });
   const sinceSection = el("section", { class: "wk-section", "aria-labelledby": "wk-since-heading" });
-  const historySection = el("section", { class: "wk-section", "aria-labelledby": "wk-history-heading" });
-  const garminSection = el("section", { class: "wk-section wk-garmin", "aria-label": "Garmin" });
+  const historySection = el("section", { class: "wk-section", ...(config.layout === "plan" ? { "aria-label": "Calendar" } : { "aria-labelledby": "wk-history-heading" }) });
+  const garminSection = el("section", { class: "wk-section wk-garmin", "aria-label": syncs.map((source) => source.title).join(" and ") || "Sync" });
+  const totalsSection = el("section", { class: "wk-section wk-totals", "aria-label": "This month" });
 
   // ---- Data ----
 
   async function loadOverview() {
-    state.overview = await api.get("/api/workouts");
+    state.overview = await api.get(apiBase);
     state.todayDate = state.overview.date;
   }
 
   async function loadMonth(month, { force = false } = {}) {
     if (!force && state.calendars.has(month)) return state.calendars.get(month);
     state.loadingMonth = month;
-    const data = await api.get(`/api/workouts/calendar?month=${month}`);
+    const data = await api.get(`${apiBase}/calendar?month=${month}`);
     state.calendars.set(month, data);
     if (state.loadingMonth === month) state.loadingMonth = null;
     return data;
@@ -137,6 +166,7 @@ function renderMain(root, { api, navigate, has = () => true }) {
     drawQuickLog();
     drawSince();
     drawHistory();
+    if (garminOn) drawGarmin();
   }
 
   // ---- Quick log ----
@@ -256,20 +286,34 @@ function renderMain(root, { api, navigate, has = () => true }) {
     );
   }
 
+  // The day "+ Plan workout" plans for: the selected day if it's today or later.
+  function planDate() {
+    return state.selectedDate && state.selectedDate >= state.todayDate ? state.selectedDate : state.todayDate;
+  }
+
   function drawQuickLog() {
-    const logs = new Map(state.overview.todayLogs.map((entry) => [entry.kind, entry]));
+    if (planLayout) {
+      setChildren(quickSection,
+        el("div", { class: "wk-plan-actions" },
+          planned ? el("a", { class: "button button-primary", href: `${base}/plan?date=${planDate()}` },
+            icon("plus"), el("span", {}, "Plan workout")) : null,
+          manualOn ? el("a", { class: "button button-secondary", href: `${base}/log` },
+            icon("plus"), el("span", {}, "Log workout")) : null));
+      return;
+    }
+    const logs = new Map((state.overview.todayLogs || []).map((entry) => [entry.kind, entry]));
     setChildren(quickSection,
       el("div", { class: "wk-today-head" },
         el("h2", { class: "wk-today-date", id: "wk-today-heading" }, formatLocalDate(state.todayDate)),
-        manualOn ? el("a", { class: "button button-primary wk-log-link", href: "/workouts/log" },
+        manualOn ? el("a", { class: "button button-primary wk-log-link", href: `${base}/log` },
           icon("plus"), el("span", {}, "Log workout")) : null
       ),
-      el("div", { class: "wk-quick-grid" },
+      quickLog ? el("div", { class: "wk-quick-grid" },
         QUICK_KINDS.map((entry) => quickTile(entry, logs.get(entry[0])))
-      ),
-      noteSlot
+      ) : null,
+      quickLog ? noteSlot : null
     );
-    drawNote();
+    if (quickLog) drawNote();
   }
 
   // ---- Days since ----
@@ -278,7 +322,7 @@ function renderMain(root, { api, navigate, has = () => true }) {
     setChildren(sinceSection,
       el("h2", { class: "section-heading", id: "wk-since-heading" }, "Days since"),
       el("div", { class: "wk-since-grid", role: "list" },
-        SINCE_TILES.map((tile) => sinceTile(tile, state.overview.daysSince[tile[0]]))
+        sinceTiles.map((tile) => sinceTile(tile, state.overview.daysSince[tile[0]]))
       )
     );
   }
@@ -300,7 +344,9 @@ function renderMain(root, { api, navigate, has = () => true }) {
   function selectDate(date) {
     state.selectedDate = date;
     state.confirmDelete = null;
+    planned?.reset?.();
     drawHistory();
+    if (planLayout) drawQuickLog();
     historySection.querySelector(".wk-day-panel")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
 
@@ -318,7 +364,7 @@ function renderMain(root, { api, navigate, has = () => true }) {
   async function deleteManual(entry, button) {
     button.disabled = true;
     try {
-      await api.delete(`/api/workouts/manual/${entry.manualId}`);
+      await api.delete(`${apiBase}/manual/${entry.manualId}`);
       state.confirmDelete = null;
       await refreshAfterChange();
       toast.show("Workout deleted.");
@@ -346,7 +392,7 @@ function renderMain(root, { api, navigate, has = () => true }) {
     }
     if (!manualOn) return null;
     return el("div", { class: "wk-entry-actions" },
-      el("a", { class: "button button-secondary", href: `/workouts/log/${entry.manualId}` },
+      el("a", { class: "button button-secondary", href: `${base}/log/${entry.manualId}` },
         icon("edit"), el("span", {}, "Edit")),
       el("button", {
         type: "button",
@@ -386,6 +432,37 @@ function renderMain(root, { api, navigate, has = () => true }) {
     const date = state.selectedDate;
     if (!date || date.slice(0, 7) !== state.month) return null;
     const entries = data?.days[date]?.entries || [];
+    const plans = data?.days[date]?.planned || [];
+    const helpers = {
+      base, apiBase, toast, todayDate: state.todayDate,
+      redraw: () => drawHistory(),
+      // months: other months a change touched (a move), so their cached grids reload too.
+      refresh: (months = []) => refreshAfterChange([state.month, ...months])
+    };
+    const addButtons = [
+      planned && date >= state.todayDate
+        ? el("a", { class: "button button-secondary", href: `${base}/plan?date=${date}` }, icon("plus"), el("span", {}, "Plan workout"))
+        : null,
+      manualOn && date <= state.todayDate
+        ? el("a", { class: "button button-secondary", href: `${base}/log` }, icon("plus"), el("span", {}, "Log workout"))
+        : null
+    ];
+    if (planLayout) {
+      return el("div", { class: "wk-day-panel" },
+        el("h3", { class: "wk-day-heading" },
+          formatLocalDate(date),
+          date === state.todayDate ? el("span", { class: "chip" }, "Today") : null
+        ),
+        !data ? el("p", { class: "muted wk-day-empty" }, "Loading…") : null,
+        data && plans.length && planned ? planned.list(plans, helpers) : null,
+        data && entries.length ? el("ul", { class: "wk-entry-list" }, entries.map(entryCard)) : null,
+        data && !entries.length && !plans.length
+          ? el("div", { class: "card wk-day-empty" },
+              el("p", {}, date > state.todayDate ? "Nothing planned this day." : "Nothing logged this day."),
+              el("div", { class: "wk-day-add" }, addButtons))
+          : null
+      );
+    }
     return el("div", { class: "wk-day-panel" },
       el("h3", { class: "wk-day-heading" },
         formatLocalDate(date),
@@ -397,7 +474,7 @@ function renderMain(root, { api, navigate, has = () => true }) {
           ? el("ul", { class: "wk-entry-list" }, entries.map(entryCard))
           : el("div", { class: "card wk-day-empty" },
               el("p", {}, "Nothing logged this day."),
-              manualOn ? el("a", { class: "button button-secondary", href: "/workouts/log" }, icon("plus"), el("span", {}, "Log workout")) : null
+              manualOn ? el("a", { class: "button button-secondary", href: `${base}/log` }, icon("plus"), el("span", {}, "Log workout")) : null
             )
     );
   }
@@ -415,10 +492,15 @@ function renderMain(root, { api, navigate, has = () => true }) {
     const gridWrap = el("div", { class: `wk-cal-wrap${data ? "" : " is-loading"}` }, grid);
     addSwipe(gridWrap, (delta) => showMonth(shiftMonth(state.month, delta)));
 
+    if (planLayout) {
+      setChildren(totalsSection,
+        el("h2", { class: "section-heading" }, `${monthLabel(state.month)} totals`),
+        el("p", { class: "card wk-totals-line", "aria-live": "polite" }, summaryLine(data)));
+    }
     setChildren(historySection,
-      el("h2", { class: "section-heading", id: "wk-history-heading" }, "History"),
+      planLayout ? null : el("h2", { class: "section-heading", id: "wk-history-heading" }, "History"),
       el("div", { class: "card wk-cal-card" },
-        el("p", { class: "wk-cal-summary", "aria-live": "polite" }, summaryLine(data)),
+        planLayout ? null : el("p", { class: "wk-cal-summary", "aria-live": "polite" }, summaryLine(data)),
         el("div", { class: "wk-cal-nav" },
           el("button", {
             type: "button",
@@ -441,7 +523,7 @@ function renderMain(root, { api, navigate, has = () => true }) {
           }, "Today")
         ),
         gridWrap,
-        categoryLegend()
+        categoryLegend({ planned: Boolean(planned) })
       ),
       dayPanel(data)
     );
@@ -449,18 +531,20 @@ function renderMain(root, { api, navigate, has = () => true }) {
 
   // ---- Garmin ----
 
-  function drawGarmin() {
-    const status = state.overview.garmin;
-    if (!status.configured) {
-      setChildren(garminSection,
+  function syncBlock(source) {
+    const status = state.overview[source.key];
+    if (!status?.configured || status.connected === false || status.reconnect || (source.needsReconnect && source.needsReconnect(status))) {
+      return [
+        status?.reconnect ? el("p", { class: "wk-alert", role: "alert" }, status.message) : null,
         el("div", { class: "card wk-garmin-card" },
           el("div", { class: "wk-garmin-text" },
-            el("strong", {}, "Garmin"),
-            el("span", { class: "muted" }, "Not connected. ", el("a", { href: "/settings/connections" }, "Add your Garmin key in Settings"), ".")
-          )
-        )
-      );
-      return;
+            el("strong", {}, source.title),
+            source.notConnected(status)
+          ),
+          source.reconnect && (status?.reconnect || source.needsReconnect?.(status)) ? source.reconnect(status) : null
+        ),
+        source.after ? source.after(status, syncHelpers) : null
+      ];
     }
     const syncButton = el("button", {
       type: "button",
@@ -469,11 +553,10 @@ function renderMain(root, { api, navigate, has = () => true }) {
         syncButton.disabled = true;
         syncButton.lastChild.textContent = "Syncing…";
         try {
-          const result = await api.post("/api/workouts/garmin/sync", {}, { timeoutMs: 120_000 });
+          const result = await api.post(source.path, {}, { timeoutMs: 120_000 });
           state.calendars.clear();
           await refreshAfterChange();
-          drawGarmin();
-          toast.show(`Garmin synced: ${result.added} new ${result.added === 1 ? "activity" : "activities"}.`);
+          toast.show(source.done(result));
         } catch (error) {
           await loadOverview().catch(() => {});
           drawGarmin();
@@ -487,16 +570,28 @@ function renderMain(root, { api, navigate, has = () => true }) {
           month: "short", day: "numeric", hour: "numeric", minute: "2-digit"
         })}`
       : "Not synced yet";
-    setChildren(garminSection,
+    return [
       status.error ? el("p", { class: "wk-alert", role: "alert" }, status.message) : null,
       el("div", { class: "card wk-garmin-card" },
         el("div", { class: "wk-garmin-text" },
-          el("strong", {}, "Garmin"),
+          el("strong", {}, source.title),
           el("span", { class: "muted" }, synced)
         ),
+        source.errorAction && status.error ? source.errorAction(status, syncHelpers) : null,
         syncButton
-      )
-    );
+      ),
+      source.extra ? source.extra(status) : null,
+      source.after ? source.after(status, syncHelpers) : null
+    ];
+  }
+
+  const syncHelpers = {
+    toast,
+    refresh: async () => { state.calendars.clear(); await refreshAfterChange(); }
+  };
+
+  function drawGarmin() {
+    setChildren(garminSection, ...syncs.map(syncBlock));
   }
 
   // ---- First render ----
@@ -507,7 +602,7 @@ function renderMain(root, { api, navigate, has = () => true }) {
       const requested = new URLSearchParams(location.search).get("date");
       if (isDateString(requested)) {
         state.selectedDate = requested;
-        history.replaceState(null, "", "/workouts");
+        history.replaceState(null, "", base);
       } else {
         state.selectedDate = state.todayDate;
       }
@@ -517,33 +612,48 @@ function renderMain(root, { api, navigate, has = () => true }) {
       drawSince();
       drawHistory();
       if (garminOn) drawGarmin();
-      root.replaceChildren(...[quickSection, sinceSection, historySection, garminOn ? garminSection : null, toast.node].filter(Boolean));
+      const order = planLayout
+        ? [historySection, quickSection, garminOn ? garminSection : null, totalsSection, sinceSection]
+        : config.syncFirst
+          ? [quickSection, garminOn ? garminSection : null, sinceSection, historySection]
+          : [quickSection, sinceSection, historySection, garminOn ? garminSection : null];
+      root.replaceChildren(...[...order, toast.node].filter(Boolean));
       if (isDateString(requested)) {
-        historySection.querySelector(".wk-day-panel")?.scrollIntoView({ block: "start" });
+        if (!planLayout) historySection.querySelector(".wk-day-panel")?.scrollIntoView({ block: "start" });
       }
     },
     dispose() { toast.dispose(); }
   };
 }
 
-export async function render(root, ctx) {
+// The page and its /log sub-pages for a config (Workouts, or Plan Workouts).
+export async function renderWorkoutsPage(root, ctx, config) {
   await loadStylesheet();
   const subpath = ctx.subpath || "";
   const match = /^\/log(?:\/([1-9]\d{0,17}))?\/?$/.exec(subpath);
+  const extra = config.subpage ? config.subpage(subpath) : null;
+  if (extra) return extra(root, ctx);
   if (subpath && !match) {
-    ctx.navigate("/workouts", { replace: true });
+    ctx.navigate(config.base, { replace: true });
     return undefined;
   }
   if (match) {
     const { renderLogPage } = await import("./log-view.js");
-    return renderLogPage(root, ctx, match[1] || null);
+    const planId = new URLSearchParams(location.search).get("plan");
+    return renderLogPage(root, ctx, match[1] || null, {
+      base: config.base, apiBase: config.apiBase, planId: config.planned && /^[1-9]\d{0,17}$/.test(planId || "") ? planId : null
+    });
   }
 
-  const page = renderMain(root, ctx);
+  const page = renderMain(root, ctx, config);
   try {
     await page.start();
   } catch (error) {
     root.replaceChildren(el("p", { class: "view-error", role: "alert" }, error.message));
   }
   return () => page.dispose();
+}
+
+export function render(root, ctx) {
+  return renderWorkoutsPage(root, ctx, workoutsConfig(ctx.has || (() => true)));
 }

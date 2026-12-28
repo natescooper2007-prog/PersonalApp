@@ -1,4 +1,7 @@
-// "Log workout" page: /workouts/log (new) and /workouts/log/<id> (edit).
+// "Log workout" page: /workouts/log (new) and /workouts/log/<id> (edit); Plan Workouts uses it
+// at /plan-workouts/log with its own API base (same manual_workouts rows), and
+// /plan-workouts/log?plan=<id> for "Mark done": filled in from the plan, saved as a logged
+// workout that marks the plan done.
 import { el } from "../../js/ui.js";
 import { icon } from "../../js/icons.js";
 import { SPEED_PLACEHOLDERS, SPEED_UNITS, parseSpeed, solve, speedKind, speedText } from "./pace.js";
@@ -69,16 +72,20 @@ function parseDecimal(input) {
   return Number(text);
 }
 
-export async function renderLogPage(root, { api, navigate, setTitle }, workoutId) {
+export async function renderLogPage(root, { api, navigate, setTitle }, workoutId, { base = "/workouts", apiBase = "/api/workouts", planId = null } = {}) {
   const editing = Boolean(workoutId);
-  setTitle(editing ? "Edit workout" : "Log workout");
-  document.title = `${editing ? "Edit workout" : "Log workout"} · Hub`;
+  const fromPlan = !editing && Boolean(planId);
+  const heading = editing ? "Edit workout" : fromPlan ? "Log planned workout" : "Log workout";
+  setTitle(heading);
+  document.title = `${heading} · Hub`;
 
   let data;
   try {
     data = editing
-      ? await api.get(`/api/workouts/manual/${workoutId}`)
-      : await api.get("/api/workouts/manual/new");
+      ? await api.get(`${apiBase}/manual/${workoutId}`)
+      : fromPlan
+        ? await api.get(`${apiBase}/planned/${planId}/done`)
+        : await api.get(`${apiBase}/manual/new`);
   } catch (error) {
     root.replaceChildren(el("p", { class: "view-error", role: "alert" }, error.message));
     return undefined;
@@ -87,7 +94,7 @@ export async function renderLogPage(root, { api, navigate, setTitle }, workoutId
   const sports = data.sports;
   const workout = data.workout || null;
   let sport = sports.find((entry) => entry.typeKey === workout?.typeKey) || sports[0];
-  let titleEdited = editing;
+  let titleEdited = editing || fromPlan;
 
   // ---- Sport picker (a real radio group, drawn as tiles) ----
   const sportTiles = el("div", { class: "wk-sport-grid" },
@@ -372,15 +379,20 @@ export async function renderLogPage(root, { api, navigate, setTitle }, workoutId
     save.disabled = true;
     try {
       const result = editing
-        ? await api.patch(`/api/workouts/manual/${workoutId}`, body)
-        : await api.post("/api/workouts/manual", body);
-      navigate(`/workouts?date=${result.date}`);
+        ? await api.patch(`${apiBase}/manual/${workoutId}`, body)
+        : fromPlan
+          ? await api.post(`${apiBase}/planned/${planId}/done`, body)
+          : await api.post(`${apiBase}/manual`, body);
+      navigate(`${base}?date=${result.date}`);
     } catch (caught) {
       save.disabled = false;
       showError(caught.message);
     }
   });
 
-  root.replaceChildren(form);
+  root.replaceChildren(...[
+    fromPlan ? el("p", { class: "card wk-plan-note" }, "Filled in from your plan. Change anything that went differently, then save.") : null,
+    form
+  ].filter(Boolean));
   return undefined;
 }

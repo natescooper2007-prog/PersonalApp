@@ -220,6 +220,15 @@ async function fillAccount(ann, database) {
   await ok("note", await ann.post("/api/work/notes", { title: "ALPHA Person" }));
   await ok("account", await ann.post("/api/work/accounts", { site: "ALPHA careers", username: "alpha@example.com", password: "ALPHA-password-1" }));
   await ok("resume", await ann.post("/api/work/resumes", { jobDescription: "ALPHA job" }));
+  // Plan Workouts (a repeating plan), Meal plan and Shopping.
+  await ok("plan", await ann.post("/api/plan-workouts/planned", {
+    typeKey: "running", title: "ALPHA plan", date: "2026-12-21", startTime: "07:00", durationSeconds: 1800,
+    repeat: { weekdays: [1, 3], weeks: 2 }
+  }));
+  await ok("meal", await ann.post("/api/cooking/meals", { date: "2026-12-18", slot: "dinner", kind: "text", title: "ALPHA soup" }));
+  await ok("shopping", await ann.post("/api/shopping/categories", {
+    title: "ALPHA bags", notesText: "ALPHA notes", groups: ["Top"], brands: [{ name: "ALPHA brand", group: "Top", tags: [] }]
+  }));
   await ok("garmin key", await ann.put("/api/settings/connections/garmin", { apiKey: "ALPHA-garmin-key" }));
   await database.query(
     `INSERT INTO garmin_activities (user_id, garmin_activity_id, type_key, category, name, start_time, start_time_local, local_date, duration_seconds)

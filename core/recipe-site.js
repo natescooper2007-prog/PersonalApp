@@ -111,6 +111,16 @@ function createRecipeSiteClient({
     updateGroceryItem: async (id, changes) => request("PATCH", itemPath(id), { body: changes }),
     deleteGroceryItem: async (id) => request("DELETE", itemPath(id)),
     listRecipes,
+    // One recipe (public route): { title, servings ("4" or null), ingredients: [{ name, items }] }.
+    async getRecipe(id) {
+      if (typeof id !== "string" || !id || id.length > 200) throw new RecipeSiteError("rejected", { status: 400, message: "Recipe ID is invalid." });
+      return request("GET", `/api/recipes/${encodeURIComponent(id)}`, { auth: false });
+    },
+    // The site scales the recipe to servings and merges duplicates into the list (grocery:write).
+    // Answers { added }.
+    addRecipeToGrocery: ({ recipeId, servings }) => request("POST", "/api/v1/grocery-list/recipes", {
+      body: { recipeId, ...(servings ? { servings } : {}) }
+    }),
     async findRecipe(id) {
       return (await listRecipes()).find((recipe) => recipe.id === id) ||
         (await listRecipes({ fresh: true })).find((recipe) => recipe.id === id) || null;

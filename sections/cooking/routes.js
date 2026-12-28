@@ -3,6 +3,8 @@
 // reads and edits it through the site's API and sorts it for display. Category
 // corrections and the recipe idea board are stored here.
 const express = require("express");
+const { createMealSync } = require("../../core/meal-sync");
+const { addMealRoutes } = require("./meals-routes");
 const { RecipeSiteError, createRecipeSiteClient } = require("../../core/recipe-site");
 const { createConnections } = require("../../core/connections");
 const { useClaude } = require("../../core/claude-usage");
@@ -107,13 +109,27 @@ function cardJson(row, recipeSite) {
   };
 }
 
+// For the Meals sync's event descriptions: the person's recipe page links.
+function recipeUrlResolver(connections) {
+  if (!connections) return async () => () => null;
+  const site = connections.perUser("recipe_site", (connection) => createRecipeSiteClient({ baseUrl: connection.config.url, apiKey: connection.secret }));
+  return async (userId) => {
+    const client = await site(userId).catch(() => null);
+    return (id) => client?.recipeUrl(id) || null;
+  };
+}
+
 // recipeSite (tests): one client for everyone instead of each person's saved site and key.
 function createRouter({
   database,
   recipeSite = null,
   connections = database ? createConnections({ database }) : null,
   categorizeNames = createGroceryCategorizer(),
-  logger = console
+  logger = console,
+  // Meal plan: Google Calendar and the Meals sync (tests pass fakes; autoSync off in tests).
+  googleCalendar = null,
+  mealSync = database && googleCalendar ? createMealSync({ database, googleCalendar, recipeUrlFor: recipeUrlResolver(connections) }) : null,
+  autoSyncMeals = true
 } = {}) {
   const router = express.Router();
   const unconfigured = createRecipeSiteClient({});
@@ -688,7 +704,9 @@ function createRouter({
     }
   });
 
+  addMealRoutes(router, { database, mealSync, googleCalendar, autoSync: autoSyncMeals, logger });
+
   return router;
 }
 
-module.exports = { createRouter };
+module.exports = { createRouter, recipeUrlResolver };

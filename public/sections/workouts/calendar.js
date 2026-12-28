@@ -11,7 +11,7 @@ function pad(number) {
   return String(number).padStart(2, "0");
 }
 
-function dayLabel(date, categories, isToday) {
+function dayLabel(date, categories, isToday, planned = []) {
   const [year, month, day] = date.split("-").map(Number);
   const formatted = new Intl.DateTimeFormat(undefined, {
     weekday: "long", month: "long", day: "numeric", timeZone: "UTC"
@@ -19,15 +19,26 @@ function dayLabel(date, categories, isToday) {
   const what = categories.length
     ? categories.map((category) => CATEGORY_LABELS[category]).join(", ")
     : "no workouts";
-  return `${formatted}${isToday ? ", today" : ""}: ${what}`;
+  const plans = planned.filter((plan) => plan.state !== "done");
+  const planText = plans.length
+    ? `; planned: ${plans.map((plan) => `${CATEGORY_LABELS[plan.category]}${plan.state === "missed" ? " (missed)" : ""}`).join(", ")}`
+    : "";
+  return `${formatted}${isToday ? ", today" : ""}: ${what}${planText}`;
 }
 
-function dots(categories) {
-  if (!categories.length) return el("span", { class: "wk-cal-dots", "aria-hidden": "true" });
-  const shown = categories.length > MAX_DOTS ? categories.slice(0, MAX_DOTS - 1) : categories;
+// Filled dots: workouts done. Outlined: planned (muted when missed). Done plans show as their
+// workout's filled dot.
+function dots(categories, planned = []) {
+  const marks = [
+    ...categories.map((category) => `wk-dot cat-${category}`),
+    ...planned.filter((plan) => plan.state !== "done")
+      .map((plan) => `wk-dot wk-dot-planned cat-${plan.category}${plan.state === "missed" ? " is-missed" : ""}`)
+  ];
+  if (!marks.length) return el("span", { class: "wk-cal-dots", "aria-hidden": "true" });
+  const shown = marks.length > MAX_DOTS ? marks.slice(0, MAX_DOTS - 1) : marks;
   return el("span", { class: "wk-cal-dots", "aria-hidden": "true" },
-    shown.map((category) => el("span", { class: `wk-dot cat-${category}` })),
-    categories.length > MAX_DOTS ? el("span", { class: "wk-dot-more" }, "+") : null
+    shown.map((className) => el("span", { class: className })),
+    marks.length > MAX_DOTS ? el("span", { class: "wk-dot-more" }, "+") : null
   );
 }
 
@@ -44,18 +55,19 @@ export function calendarGrid({ month, todayDate, selectedDate, days = {}, onSele
   for (let day = 1; day <= dayCount; day += 1) {
     const date = `${month}-${pad(day)}`;
     const categories = days[date]?.categories || [];
+    const planned = days[date]?.planned || [];
     const isToday = date === todayDate;
     const isSelected = date === selectedDate;
     cells.push(el("button", {
       type: "button",
       class: `wk-cal-day${isToday ? " is-today" : ""}${isSelected ? " is-selected" : ""}`,
       "aria-pressed": String(isSelected),
-      "aria-label": dayLabel(date, categories, isToday),
+      "aria-label": dayLabel(date, categories, isToday, planned),
       "data-date": date,
       onclick: () => onSelect(date)
     },
       el("span", { class: "wk-cal-number" }, String(day)),
-      dots(categories)
+      dots(categories, planned)
     ));
   }
 
@@ -67,11 +79,12 @@ export function calendarGrid({ month, todayDate, selectedDate, days = {}, onSele
   );
 }
 
-export function categoryLegend() {
+export function categoryLegend({ planned = false } = {}) {
   return el("ul", { class: "wk-cal-legend", "aria-label": "Colors" },
     Object.entries(CATEGORY_LABELS).map(([category, label]) =>
       el("li", {}, el("span", { class: `wk-dot cat-${category}`, "aria-hidden": "true" }), label)
-    )
+    ),
+    planned ? el("li", { class: "wk-legend-planned" }, el("span", { class: "wk-dot wk-dot-planned", "aria-hidden": "true" }), "Planned") : null
   );
 }
 

@@ -4,6 +4,9 @@ const { createTokenCrypto } = require("./token-crypto");
 const { ingestCourseNames } = require("./courses");
 
 const GOOGLE_CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.readonly";
+// Meal plan: make secondary calendars and read and write events on those only (the app's own
+// "Meals" calendar). Asked for only when the person has Meal plan on.
+const MEALS_SCOPE = "https://www.googleapis.com/auth/calendar.app.created";
 const PROVIDER = "google_calendar";
 const DISCOVERY_CACHE_MS = 10 * 60 * 1000;
 
@@ -130,7 +133,7 @@ function createGoogleCalendarService({
     return configured;
   }
 
-  function authorizationUrl(state) {
+  function authorizationUrl(state, { meals = false } = {}) {
     if (!configured) {
       throw serviceError("Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI, and TOKEN_ENCRYPTION_KEY.", 503);
     }
@@ -138,7 +141,7 @@ function createGoogleCalendarService({
       access_type: "offline",
       include_granted_scopes: true,
       prompt: "consent",
-      scope: [GOOGLE_CALENDAR_SCOPE],
+      scope: [GOOGLE_CALENDAR_SCOPE, ...(meals ? [MEALS_SCOPE] : [])],
       state
     });
   }
@@ -158,7 +161,11 @@ function createGoogleCalendarService({
   async function getStatus(userId) {
     if (!configured) return { configured: false, connected: false };
     const connection = await getStoredConnection(userId);
-    return { configured: true, connected: Boolean(connection) };
+    return {
+      configured: true,
+      connected: Boolean(connection),
+      canWriteMeals: Boolean(connection?.scopes?.includes(MEALS_SCOPE))
+    };
   }
 
   async function disconnect(userId) {
@@ -297,8 +304,15 @@ function createGoogleCalendarService({
     return names;
   }
 
+  // Calendar v3 for this person (refreshing the token when needed). The Meals sync
+  // (core/meal-sync.js) only ever passes its own calendar's ID to it.
+  async function calendarFor(userId, { forceRefresh = false } = {}) {
+    return googleApi.calendar({ version: "v3", auth: await authorizedClient(userId, forceRefresh) });
+  }
+
   return {
     authorizationUrl,
+    calendarFor,
     connectUser,
     discoverCourses,
     disconnect,
@@ -310,6 +324,7 @@ function createGoogleCalendarService({
 
 module.exports = {
   GOOGLE_CALENDAR_SCOPE,
+  MEALS_SCOPE,
   courseNamesFromEvents,
   createGoogleCalendarService
 };
