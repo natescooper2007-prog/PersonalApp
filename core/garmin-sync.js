@@ -1,10 +1,11 @@
 // Imports Garmin Connect activities into garmin_activities. Runs on startup and hourly
 // (like the Brightspace sync), and on demand from the Workouts "Sync now" button.
 //
-// GARMIN_API_KEY belongs to one Garmin account, so, like BRIGHTSPACE_FEED_URL, it is tied
-// to the hub's only user; the sync refuses to guess when there is more than one.
+// Each person saves their own Garmin key in Settings → Connections (user_connections,
+// encrypted). Every sync is for one person, with their own key.
 
 const { GarminError, createGarminClient, normalizeActivity, parentMap } = require("./garmin");
+const { createConnections, forEachUser } = require("./connections");
 const { addDays, localDate } = require("./time");
 
 const HOUR = 60 * 60 * 1000;
@@ -15,32 +16,35 @@ const INITIAL_IMPORT_DAYS = 365;
 // overlap harmless and pick up names edited in Garmin since the last sync.
 const OVERLAP_DAYS = 1;
 
+// client (tests): one client for every user instead of each person's saved key.
 function createGarminService({
   database,
-  apiKey = process.env.GARMIN_API_KEY,
-  client = createGarminClient({ apiKey }),
+  connections = database ? createConnections({ database }) : null,
+  client = null,
+  clientFor = (apiKey) => createGarminClient({ apiKey }),
   now = Date.now
 } = {}) {
-  const configured = Boolean(client.configured);
-  let inFlight = null;
+  const inFlight = new Map();
+  const clientIsFixed = Boolean(client);
+  const savedClient = connections ? connections.perUser("garmin", (connection) => clientFor(connection.secret)) : async () => null;
 
   function requireDatabase() {
     if (!database) throw Object.assign(new Error("Database is unavailable."), { status: 503 });
     return database;
   }
 
-  async function resolveOwner() {
+  // This person's Garmin client, or null when they haven't saved a key.
+  async function clientOf(userId) {
+    if (client) return client.configured ? client : null;
+    return savedClient(userId);
+  }
+
+  async function findUser(userId) {
     const { rows } = await requireDatabase().query(
-      "SELECT id, time_zone FROM users ORDER BY id LIMIT 2"
+      "SELECT id, time_zone FROM users WHERE id = $1 AND disabled_at IS NULL",
+      [userId]
     );
-    if (rows.length !== 1) {
-      throw Object.assign(
-        new Error(rows.length === 0
-          ? "Create a user before syncing Garmin."
-          : "Garmin sync requires exactly one user for the configured key."),
-        { status: 409 }
-      );
-    }
+    if (!rows[0]) throw Object.assign(new Error("That account doesn't exist or is disabled."), { status: 404 });
     return rows[0];
   }
 
@@ -58,7 +62,7 @@ function createGarminService({
     );
   }
 
-  async function fetchSince(startDate) {
+  async function fetchSince(client, startDate) {
     const parentOf = parentMap(await client.activityTypes());
     const byId = new Map();
     let fetched = 0;
@@ -116,7 +120,7 @@ function createGarminService({
     return { added, updated: results.length - added };
   }
 
-  async function runSync(owner) {
+  async function runSync(client, owner) {
     const { rows } = await requireDatabase().query(
       "SELECT MAX(local_date)::text AS last_date FROM garmin_activities WHERE user_id = $1",
       [owner.id]
@@ -127,32 +131,41 @@ function createGarminService({
       : addDays(localDate(owner.time_zone, new Date(now())), -INITIAL_IMPORT_DAYS);
 
     try {
-      const { rows: activities, fetched, skipped } = await fetchSince(startDate);
+      const { rows: activities, fetched, skipped } = await fetchSince(client, startDate);
       const saved = await saveActivities(owner.id, activities);
       await recordOutcome(owner.id, null);
+      if (connections && !clientIsFixed) await connections.record(owner.id, "garmin", null).catch(() => {});
       return { startDate, fetched, skipped, ...saved };
     } catch (error) {
       if (error instanceof GarminError && error.code !== "not_configured") {
         await recordOutcome(owner.id, error.code).catch(() => {});
+        if (connections && !clientIsFixed) await connections.record(owner.id, "garmin", new Error(error.message)).catch(() => {});
       }
       throw error;
     }
   }
-
-  // userId: when given (Sync now), it must be the key's owner.
+  // One person's sync with their own key (Sync now, or the hourly run).
   async function sync({ userId } = {}) {
-    if (!configured) throw new GarminError("not_configured");
-    const owner = await resolveOwner();
-    if (userId !== undefined && String(userId) !== String(owner.id)) {
-      throw Object.assign(new Error("The Garmin key is linked to another account."), { status: 403 });
-    }
-    // The hourly run and a Sync now tap share one in-flight sync.
-    if (!inFlight) inFlight = runSync(owner).finally(() => { inFlight = null; });
-    return inFlight;
+    if (userId === undefined || userId === null) throw new Error("Garmin sync needs a user.");
+    const userClient = await clientOf(userId);
+    if (!userClient) throw new GarminError("not_configured");
+    const owner = await findUser(userId);
+    const key = String(owner.id);
+    // The hourly run and a Sync now tap share one in-flight sync per person.
+    if (!inFlight.has(key)) inFlight.set(key, runSync(userClient, owner).finally(() => inFlight.delete(key)));
+    return inFlight.get(key);
+  }
+
+  // Everyone with a saved key, one after another; one failure doesn't stop the rest.
+  async function syncAll({ pauseMs } = {}) {
+    const users = clientIsFixed
+      ? (await requireDatabase().query("SELECT id, time_zone FROM users WHERE disabled_at IS NULL ORDER BY id")).rows
+      : await connections.usersWith("garmin");
+    return forEachUser(users, (user) => sync({ userId: user.id }), { pauseMs });
   }
 
   async function getStatus(userId) {
-    if (!configured) {
+    if (!(await clientOf(userId))) {
       return { configured: false, lastSyncedAt: null, lastAttemptAt: null, error: null, message: null };
     }
     const { rows } = await requireDatabase().query(
@@ -171,7 +184,7 @@ function createGarminService({
     };
   }
 
-  return { configured, getStatus, sync };
+  return { getStatus, sync, syncAll };
 }
 
 // Never logs the key: GarminError messages are fixed strings, and only codes are logged.
@@ -182,12 +195,14 @@ function describeFailure(error) {
   return error?.message || String(error);
 }
 
-function startGarminScheduler({ service, intervalMs = HOUR, logger = console } = {}) {
-  if (!service?.configured) return null;
+function startGarminScheduler({ service, intervalMs = HOUR, logger = console, pauseMs } = {}) {
+  if (!service?.syncAll) return null;
   const run = async () => {
     try {
-      const result = await service.sync();
-      logger.info("Garmin sync completed.", result);
+      for (const { user, result, error } of await service.syncAll({ pauseMs })) {
+        if (error) logger.error(`Garmin sync failed for user ${user.id}:`, describeFailure(error));
+        else logger.info(`Garmin sync completed for user ${user.id}.`, result);
+      }
     } catch (error) {
       logger.error("Garmin sync failed:", describeFailure(error));
     }

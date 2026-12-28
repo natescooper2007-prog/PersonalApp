@@ -4,6 +4,8 @@
 // corrections and the recipe idea board are stored here.
 const express = require("express");
 const { RecipeSiteError, createRecipeSiteClient } = require("../../core/recipe-site");
+const { createConnections } = require("../../core/connections");
+const { useClaude } = require("../../core/claude-usage");
 const { createGroceryCategorizer } = require("../../core/grocery-categorize");
 const { withTransaction } = require("../../core/courses");
 const { clearCheckedBeforeToday } = require("../../core/grocery-clear");
@@ -105,24 +107,40 @@ function cardJson(row, recipeSite) {
   };
 }
 
+// recipeSite (tests): one client for everyone instead of each person's saved site and key.
 function createRouter({
   database,
-  recipeSite = createRecipeSiteClient(),
+  recipeSite = null,
+  connections = database ? createConnections({ database }) : null,
   categorizeNames = createGroceryCategorizer(),
   logger = console
 } = {}) {
   const router = express.Router();
+  const unconfigured = createRecipeSiteClient({});
+  const savedSite = connections
+    ? connections.perUser("recipe_site", (connection) => createRecipeSiteClient({ baseUrl: connection.config.url, apiKey: connection.secret }))
+    : async () => null;
+
+  // Each request uses the person's own recipe site (Settings → Connections).
+  router.use(async (req, _res, next) => {
+    try {
+      req.recipeSite = recipeSite || await savedSite(req.user.id) || unconfigured;
+      next();
+    } catch (error) {
+      next(error);
+    }
+  });
 
   // The whole list, sorted into the eleven categories. Names neither the keyword
   // map nor memory knows go to Claude in one batch and are remembered.
   async function sortedList(db, req) {
     const userId = req.user.id;
-    let items = await recipeSite.listGrocery();
+    let items = await req.recipeSite.listGrocery();
     let sortWarning = null;
     // Items checked before today (in your time zone) are cleared at the end of the day.
     try {
-      const removed = await clearCheckedBeforeToday({ recipeSite, dayStart: req.today().start, items });
-      if (removed) items = await recipeSite.listGrocery();
+      const removed = await clearCheckedBeforeToday({ recipeSite: req.recipeSite, dayStart: req.today().start, items });
+      if (removed) items = await req.recipeSite.listGrocery();
     } catch (error) {
       if (error instanceof RecipeSiteError && error.code !== "rejected") throw error;
       logger.warn?.(`Grocery end-of-day clear: ${error.message}`);
@@ -136,6 +154,7 @@ function createRouter({
     unknown.delete("");
     if (unknown.size && categorizeNames) {
       try {
+        await useClaude(db, userId, "grocery");
         const decided = await categorizeNames([...unknown.values()]);
         for (const [name, category] of decided) {
           const key = nameKey(name);
@@ -201,7 +220,7 @@ function createRouter({
       let added = 0;
       let merged = 0;
       for (const line of lines) {
-        const result = await recipeSite.addGroceryItem(line);
+        const result = await req.recipeSite.addGroceryItem(line);
         if (result?.merged) merged += 1; else added += 1;
       }
       res.status(201).json({ added, merged, ...(await sortedList(db, req)) });
@@ -226,7 +245,7 @@ function createRouter({
         changes.checked = req.body.checked;
       }
       if (!Object.keys(changes).length) throw httpError(400, "Nothing to change.");
-      await recipeSite.updateGroceryItem(id, changes);
+      await req.recipeSite.updateGroceryItem(id, changes);
       if (changes.name !== undefined) {
         // A rename can change the category, so send the sorted list back.
         return res.json(await sortedList(requireDatabase(database), req));
@@ -241,7 +260,7 @@ function createRouter({
     try {
       const id = idParam(req.params.id);
       if (!id) throw httpError(400, "Item ID is invalid.");
-      await recipeSite.deleteGroceryItem(id);
+      await req.recipeSite.deleteGroceryItem(id);
       res.status(204).end();
     } catch (error) {
       sendError(error, res, next);
@@ -252,11 +271,11 @@ function createRouter({
   router.post("/grocery/clear-checked", async (req, res, next) => {
     try {
       const db = requireDatabase(database);
-      const items = await recipeSite.listGrocery();
+      const items = await req.recipeSite.listGrocery();
       let removed = 0;
       for (const item of items.filter((entry) => entry.checked)) {
         try {
-          await recipeSite.deleteGroceryItem(item.id);
+          await req.recipeSite.deleteGroceryItem(item.id);
           removed += 1;
         } catch (error) {
           if (!(error instanceof RecipeSiteError && error.status === 404)) throw error;
@@ -288,35 +307,35 @@ function createRouter({
   router.get("/recipes", async (req, res, next) => {
     try {
       const query = typeof req.query.q === "string" ? req.query.q.trim().toLowerCase().slice(0, 100) : "";
-      const recipes = await recipeSite.listRecipes();
+      const recipes = await req.recipeSite.listRecipes();
       const matches = recipes
         .filter((recipe) => !query ||
           recipe.title.toLowerCase().includes(query) ||
           recipe.tags.some((tag) => tag.toLowerCase().includes(query)))
         .sort((left, right) => left.title.localeCompare(right.title))
         .slice(0, 30)
-        .map((recipe) => ({ ...recipe, url: recipeSite.recipeUrl(recipe.id) }));
+        .map((recipe) => ({ ...recipe, url: req.recipeSite.recipeUrl(recipe.id) }));
       res.json({ recipes: matches });
     } catch (error) {
       sendError(error, res, next);
     }
   });
 
-  async function boardJson(db, userId) {
+  async function boardJson(db, req) {
     const result = await db.query(
       `SELECT id, board_column, position, title, link, note, recipe_id
        FROM recipe_cards WHERE user_id = $1
        ORDER BY board_column, position, id`,
-      [userId]
+      [req.user.id]
     );
     const columns = Object.fromEntries(COLUMNS.map((column) => [column, []]));
-    for (const row of result.rows) columns[row.board_column].push(cardJson(row, recipeSite));
+    for (const row of result.rows) columns[row.board_column].push(cardJson(row, req.recipeSite));
     return { columns };
   }
 
   router.get("/cards", async (req, res, next) => {
     try {
-      res.json(await boardJson(requireDatabase(database), req.user.id));
+      res.json(await boardJson(requireDatabase(database), req));
     } catch (error) {
       next(error);
     }
@@ -337,7 +356,7 @@ function createRouter({
         if (typeof req.body.recipeId !== "string" || !req.body.recipeId || req.body.recipeId.length > 200) {
           throw httpError(400, "Recipe is invalid.");
         }
-        const recipe = await recipeSite.findRecipe(req.body.recipeId);
+        const recipe = await req.recipeSite.findRecipe(req.body.recipeId);
         if (!recipe) throw httpError(404, "That recipe is not on your website anymore.");
         recipeId = recipe.id;
         title = title || recipe.title;
@@ -363,7 +382,7 @@ function createRouter({
         );
         return inserted.rows[0];
       });
-      res.status(201).json({ card: cardJson(card, recipeSite) });
+      res.status(201).json({ card: cardJson(card, req.recipeSite) });
     } catch (error) {
       sendError(error, res, next);
     }
@@ -402,7 +421,7 @@ function createRouter({
          RETURNING id, board_column, position, title, link, note, recipe_id`,
         values
       );
-      res.json({ card: cardJson(updated.rows[0], recipeSite) });
+      res.json({ card: cardJson(updated.rows[0], req.recipeSite) });
     } catch (error) {
       next(error);
     }
@@ -459,7 +478,7 @@ function createRouter({
           );
         }
       });
-      res.json(await boardJson(db, req.user.id));
+      res.json(await boardJson(db, req));
     } catch (error) {
       next(error);
     }
@@ -635,11 +654,11 @@ function createRouter({
       try {
         const db = requireDatabase(database);
         const item = await findItem(db, req.user.id, req.params.id);
-        const current = await recipeSite.listGrocery();
+        const current = await req.recipeSite.listGrocery();
         if (current.some((entry) => !entry.checked && nameKey(entry.name) === item.name_key)) {
           throw httpError(409, `${item.name} is already on your grocery list.`);
         }
-        await recipeSite.addGroceryItem({ name: item.name, quantity: null, unit: null });
+        await req.recipeSite.addGroceryItem({ name: item.name, quantity: null, unit: null });
         res.json(await sortedList(db, req));
       } catch (error) {
         sendError(error, res, next);
@@ -651,13 +670,13 @@ function createRouter({
   keptList("/costco", "costco", "Costco list");
 
   // For the Settings card: is the site configured and does the key work?
-  router.get("/status", async (_req, res) => {
+  router.get("/status", async (req, res) => {
     res.set("Cache-Control", "no-store");
-    if (!recipeSite.configured) {
+    if (!req.recipeSite.configured) {
       return res.json({ configured: false, connected: false, message: new RecipeSiteError("not_configured").message });
     }
     try {
-      const items = await recipeSite.listGrocery();
+      const items = await req.recipeSite.listGrocery();
       return res.json({ configured: true, connected: true, itemCount: items.length });
     } catch (error) {
       return res.json({

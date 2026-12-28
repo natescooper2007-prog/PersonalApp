@@ -5,6 +5,8 @@
 
 const WIKI_BASE = "https://dragonvale.fandom.com";
 const DATA_PAGES = ["Dragons", "BreedingHints", "Limited", "Dragonarium"];
+// Fetched too, but the import still runs without them (the last stored copy is kept).
+const OPTIONAL_PAGES = ["BreedingOdds"];
 const USER_AGENT = "personal-hub-dragonvale-import/1.0";
 const MAX_BYTES = 8 * 1024 * 1024;
 const TIMEOUT_MS = 30000;
@@ -50,7 +52,8 @@ function checkShape(name, data) {
     Dragons: () => Array.isArray(data?.dragons) && data.dragons.every((d) => typeof d?.Name === "string"),
     BreedingHints: () => data?.breedingHints && typeof data.breedingHints === "object",
     Limited: () => data && typeof data === "object" && typeof (data.dragons ?? {}) === "object" && typeof (data.events ?? {}) === "object",
-    Dragonarium: () => Array.isArray(data?.dragonarium) && data.dragonarium.every((s) => typeof s?.Collection === "string" && Array.isArray(s.Dragons))
+    Dragonarium: () => Array.isArray(data?.dragonarium) && data.dragonarium.every((s) => typeof s?.Collection === "string" && Array.isArray(s.Dragons)),
+    BreedingOdds: () => data?.breedingOdds && typeof data.breedingOdds === "object" && !Array.isArray(data.breedingOdds)
   }[name];
   if (!ok()) throw new WikiError(`Data:${name}.json no longer has the layout this importer expects.`, "wiki_invalid");
 }
@@ -74,7 +77,8 @@ async function fetchDataPage(name, { fetchImpl, base }) {
   return { data, timestamp: revision.timestamp || null };
 }
 
-// -> { Dragons, BreedingHints, Limited, Dragonarium, revisions: { name: timestamp } }
+// -> { Dragons, BreedingHints, Limited, Dragonarium, BreedingOdds|null, revisions: { name: timestamp },
+//      optionalMissing: { name: why } }
 async function fetchWikiData({ fetchImpl = fetch, base = WIKI_BASE, pauseMs = 400 } = {}) {
   const out = { revisions: {} };
   for (const [index, name] of DATA_PAGES.entries()) {
@@ -82,6 +86,19 @@ async function fetchWikiData({ fetchImpl = fetch, base = WIKI_BASE, pauseMs = 40
     const { data, timestamp } = await fetchDataPage(name, { fetchImpl, base });
     out[name] = data;
     out.revisions[name] = timestamp;
+  }
+  out.optionalMissing = {};
+  for (const name of OPTIONAL_PAGES) {
+    await delay(pauseMs);
+    try {
+      const { data, timestamp } = await fetchDataPage(name, { fetchImpl, base });
+      out[name] = data;
+      out.revisions[name] = timestamp;
+    } catch (error) {
+      if (!(error instanceof WikiError)) throw error;
+      out[name] = null;
+      out.optionalMissing[name] = error.message;
+    }
   }
   return out;
 }
@@ -127,4 +144,4 @@ function wikiSearchUrl(name, base = WIKI_BASE) {
   return `${base}/wiki/Special:Search?query=${encodeURIComponent(name)}`;
 }
 
-module.exports = { DATA_PAGES, WIKI_BASE, WikiError, existingTitles, fetchWikiData, findWikiDragon, wikiPageUrl, wikiSearchUrl };
+module.exports = { DATA_PAGES, OPTIONAL_PAGES, WIKI_BASE, WikiError, existingTitles, fetchWikiData, findWikiDragon, wikiPageUrl, wikiSearchUrl };

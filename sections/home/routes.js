@@ -20,6 +20,13 @@ function textInput(value, label, maxLength = 120) {
   return text;
 }
 
+// Ideas live in todos (list = 'ideas') but are their own feature: while Ideas is off
+// for this person, ideas rows are not found and can't be made.
+async function ideasOn(req) {
+  return !req.features || (await req.features()).on.has("ideas");
+}
+const notFound = () => Object.assign(new Error("To-do not found."), { status: 404 });
+
 function createRouter({ database } = {}) {
   const router = express.Router();
 
@@ -52,9 +59,9 @@ function createRouter({ database } = {}) {
       const todos = await db.query(
         `SELECT id, list, title, position
          FROM todos
-         WHERE user_id = $1 AND completed_at IS NULL
+         WHERE user_id = $1 AND completed_at IS NULL AND (list <> 'ideas' OR $2)
          ORDER BY list, position, id`,
-        [req.user.id]
+        [req.user.id, await ideasOn(req)]
       );
       const checked = new Set(checks.rows.map((row) => String(row.item_id)));
       res.json({
@@ -194,6 +201,7 @@ function createRouter({ database } = {}) {
       return res.status(400).json({ error: "List must be get_done or ideas." });
     }
     try {
+      if (list === "ideas" && !(await ideasOn(req))) throw notFound();
       const { rows } = await db.query(
         `SELECT id, title, position
          FROM todos
@@ -214,6 +222,7 @@ function createRouter({ database } = {}) {
       if (!["get_done", "ideas"].includes(list)) {
         throw Object.assign(new Error("List must be get_done or ideas."), { status: 400 });
       }
+      if (list === "ideas" && !(await ideasOn(req))) throw notFound();
       const title = textInput(req.body.title, "Title");
       const positionResult = await db.query(
         `SELECT COALESCE(MAX(position), -1) + 1 AS position
@@ -236,11 +245,13 @@ function createRouter({ database } = {}) {
     const db = requireDatabase(database);
     try {
       const id = Number(req.params.id);
+      const ideas = await ideasOn(req);
+      if (req.body?.list === "ideas" && !ideas) throw notFound();
       if (req.body?.completed === true) {
         const { rowCount } = await db.query(
           `UPDATE todos SET completed_at = NOW(), updated_at = NOW()
-           WHERE id = $1 AND user_id = $2 AND completed_at IS NULL`,
-          [id, req.user.id]
+           WHERE id = $1 AND user_id = $2 AND completed_at IS NULL AND (list <> 'ideas' OR $3)`,
+          [id, req.user.id, ideas]
         );
         if (rowCount === 0) throw Object.assign(new Error("To-do not found."), { status: 404 });
         return res.status(204).end();
@@ -260,12 +271,12 @@ function createRouter({ database } = {}) {
         fields.push("position"); values.push(req.body.position);
       }
       if (fields.length === 0) throw Object.assign(new Error("No changes supplied."), { status: 400 });
-      const set = fields.map((field, index) => `${field} = $${index + 3}`).join(", ");
+      const set = fields.map((field, index) => `${field} = $${index + 4}`).join(", ");
       const { rows } = await db.query(
         `UPDATE todos SET ${set}, updated_at = NOW()
-         WHERE id = $1 AND user_id = $2
+         WHERE id = $1 AND user_id = $2 AND (list <> 'ideas' OR $3)
          RETURNING id, list, title, position`,
-        [id, req.user.id, ...values]
+        [id, req.user.id, ideas, ...values]
       );
       if (rows.length === 0) throw Object.assign(new Error("To-do not found."), { status: 404 });
       return res.json({ id: rows[0].id, title: rows[0].title, position: rows[0].position });
@@ -278,8 +289,8 @@ function createRouter({ database } = {}) {
     const db = requireDatabase(database);
     try {
       const { rowCount } = await db.query(
-        "DELETE FROM todos WHERE id = $1 AND user_id = $2",
-        [Number(req.params.id), req.user.id]
+        "DELETE FROM todos WHERE id = $1 AND user_id = $2 AND (list <> 'ideas' OR $3)",
+        [Number(req.params.id), req.user.id, await ideasOn(req)]
       );
       if (rowCount === 0) throw Object.assign(new Error("To-do not found."), { status: 404 });
       res.status(204).end();

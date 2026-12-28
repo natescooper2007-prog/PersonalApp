@@ -94,6 +94,27 @@ const stringList = (value) => (Array.isArray(value) ? value.filter((item) => typ
 const text = (value) => (typeof value === "string" && value.trim() ? value.trim() : null);
 const int = (value) => (Number.isInteger(value) ? value : null);
 
+// The wiki's BreedingTime ("8 H", "1 H 30 M", "45 S", "Instant") -> seconds, or null.
+const UNIT_SECONDS = { D: 86400, H: 3600, M: 60, S: 1, MS: 0.001 };
+function breedingSeconds(value) {
+  if (typeof value !== "string" || !value.trim()) return null;
+  if (/^instant$/i.test(value.trim())) return 0;
+  const parts = [...value.toUpperCase().matchAll(/(\d+(?:\.\d+)?)\s*(MS|D|H|M|S)\b/g)];
+  if (!parts.length || parts.map((part) => part[0]).join("").replace(/\s/g, "") !== value.toUpperCase().replace(/\s/g, "")) return null;
+  return Math.round(parts.reduce((sum, [, n, unit]) => sum + Number(n) * UNIT_SECONDS[unit], 0));
+}
+
+// One Data:BreedingOdds.json entry -> { breed, clone_single, clone_double }, or null if it isn't odds.
+const isOdds = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
+function oddsEntry(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const breed = Array.isArray(raw.breed) ? raw.breed : [];
+  if (!breed.every(isOdds)) return null;
+  const caves = (value) => Object.fromEntries(Object.entries(value && typeof value === "object" ? value : {})
+    .filter(([cave, odds]) => ["Normal", "Rift", "Coop"].includes(cave) && isOdds(odds)));
+  return { breed, clone_single: caves(raw.clone?.single), clone_double: caves(raw.clone?.double) };
+}
+
 function loadNameFixes(file = FIXES_PATH) {
   try {
     const data = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -143,7 +164,10 @@ function transform(wiki, { nameFixes = new Map() } = {}) {
     badDates: [],
     nameFixesApplied: [],
     nameFixesUnused: [],
-    nameFixesBadTarget: []
+    nameFixesBadTarget: [],
+    oddsWithoutDragon: [],
+    oddsInvalid: [],
+    badBreedingTimes: []
   };
 
   const seen = new Set();
@@ -163,8 +187,10 @@ function transform(wiki, { nameFixes = new Map() } = {}) {
       tags: stringList(raw.Tags),
       buy_currency: text(raw.BuyCurrency),
       level_requirement: int(raw.LevelRequirement),
-      alias: text(raw.Alias)
+      alias: text(raw.Alias),
+      breeding_seconds: breedingSeconds(raw.BreedingTime)
     });
+    if (raw.BreedingTime !== undefined && breedingSeconds(raw.BreedingTime) === null) report.badBreedingTimes.push({ name, value: String(raw.BreedingTime).slice(0, 40) });
   }
   const names = new Set(dragons.map((dragon) => dragon.name));
 
@@ -249,8 +275,28 @@ function transform(wiki, { nameFixes = new Map() } = {}) {
     return { name: eventName.trim(), ends_on: date(info?.countdown, eventName), dragons: eventDragons };
   });
 
+  // Odds: null when the wiki didn't send the file (then the stored odds are kept).
+  let odds = null;
+  if (wiki.BreedingOdds) {
+    odds = [];
+    for (const [rawName, raw] of Object.entries(wiki.BreedingOdds.breedingOdds)) {
+      let name = names.has(rawName) ? rawName : null;
+      const fixed = nameFixes.get(rawName);
+      if (!name && fixed && names.has(fixed)) {
+        name = fixed;
+        if (!usedFixes.has(rawName)) report.nameFixesApplied.push({ from: rawName, to: fixed });
+        usedFixes.add(rawName);
+      }
+      if (!name) { report.oddsWithoutDragon.push(rawName); continue; }
+      const entry = oddsEntry(raw);
+      if (!entry) { report.oddsInvalid.push(rawName); continue; }
+      odds.push({ name, ...entry });
+    }
+  }
+  if (wiki.optionalMissing && Object.keys(wiki.optionalMissing).length) report.optionalMissing = wiki.optionalMissing;
+
   report.nameFixesUnused = [...nameFixes.keys()].filter((from) => !usedFixes.has(from));
-  return { dragons, sections, hints, limited, events, report };
+  return { dragons, sections, hints, limited, events, odds, report };
 }
 
 // Section membership and order: wiki against the sheet. Differences only.
@@ -293,16 +339,17 @@ async function storeFacts(client, facts) {
 
   await client.query(
     `INSERT INTO dv_dragons (name, wiki_order, rarity, elements, breeding_elements, is_limited, traits, tags,
-       buy_currency, level_requirement, alias, in_wiki, updated_at)
+       buy_currency, level_requirement, alias, breeding_seconds, in_wiki, updated_at)
      SELECT x.name, x.wiki_order, x.rarity,
        ARRAY(SELECT jsonb_array_elements_text(x.elements)), ARRAY(SELECT jsonb_array_elements_text(x.breeding_elements)),
-       x.is_limited, x.traits, ARRAY(SELECT jsonb_array_elements_text(x.tags)), x.buy_currency, x.level_requirement, x.alias, TRUE, NOW()
+       x.is_limited, x.traits, ARRAY(SELECT jsonb_array_elements_text(x.tags)), x.buy_currency, x.level_requirement, x.alias,
+       x.breeding_seconds, TRUE, NOW()
      FROM jsonb_to_recordset($1::jsonb) AS x(name text, wiki_order int, rarity text, elements jsonb, breeding_elements jsonb,
-       is_limited boolean, traits jsonb, tags jsonb, buy_currency text, level_requirement int, alias text)
+       is_limited boolean, traits jsonb, tags jsonb, buy_currency text, level_requirement int, alias text, breeding_seconds int)
      ON CONFLICT (name) DO UPDATE SET wiki_order = EXCLUDED.wiki_order, rarity = EXCLUDED.rarity, elements = EXCLUDED.elements,
        breeding_elements = EXCLUDED.breeding_elements, is_limited = EXCLUDED.is_limited, traits = EXCLUDED.traits,
        tags = EXCLUDED.tags, buy_currency = EXCLUDED.buy_currency, level_requirement = EXCLUDED.level_requirement,
-       alias = EXCLUDED.alias, in_wiki = TRUE, updated_at = NOW()`,
+       alias = EXCLUDED.alias, breeding_seconds = EXCLUDED.breeding_seconds, in_wiki = TRUE, updated_at = NOW()`,
     [asJson(facts.dragons)]
   );
   const names = facts.dragons.map((dragon) => dragon.name);
@@ -345,6 +392,17 @@ async function storeFacts(client, facts) {
     [asJson(facts.hints.map(({ name, ...hint }) => ({ ...hint, dragon_id: ids.get(name) })))]
   );
 
+  if (facts.odds) {
+    await client.query("DELETE FROM dv_breeding_odds");
+    await client.query(
+      `INSERT INTO dv_breeding_odds (dragon_id, breed, clone_single, clone_double)
+       SELECT x.dragon_id, ARRAY(SELECT jsonb_array_elements_text(x.breed))::numeric[], x.clone_single, x.clone_double
+       FROM jsonb_to_recordset($1::jsonb) AS x(dragon_id bigint, breed jsonb, clone_single jsonb, clone_double jsonb)
+       ON CONFLICT (dragon_id) DO NOTHING`,
+      [asJson(facts.odds.map(({ name, ...entry }) => ({ ...entry, dragon_id: ids.get(name) })))]
+    );
+  }
+
   await client.query("DELETE FROM dv_limited");
   await client.query(
     `INSERT INTO dv_limited (dragon_id, ends_on)
@@ -382,7 +440,8 @@ async function storeFacts(client, facts) {
       hints: facts.hints.length,
       limited: facts.limited.length,
       events: facts.events.length,
-      eventDragons: facts.events.reduce((sum, event) => sum + event.dragons.length, 0)
+      eventDragons: facts.events.reduce((sum, event) => sum + event.dragons.length, 0),
+      odds: facts.odds ? facts.odds.length : null
     }
   };
 }
@@ -504,6 +563,7 @@ async function runImport({
 
 module.exports = {
   FIXES_PATH,
+  breedingSeconds,
   applySectionFixes,
   compareWithSheet,
   linkWikiPages,

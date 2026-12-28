@@ -302,7 +302,7 @@ test("the first sync imports the last 12 months, page by page", async () => {
   const client = fakeClient([manyActivities(100, 5000), ACTIVITIES]);
   const service = createGarminService({ database, client, now: () => FIXED_NOW });
 
-  const result = await service.sync();
+  const result = await service.sync({ userId: 7 });
 
   // Today in Toronto is 2026-12-17.
   assert.deepEqual(client.searches, [
@@ -348,7 +348,7 @@ test("a duplicate activity in one response is saved once", async () => {
   const client = fakeClient([[run, { ...run, activityName: "Renamed" }]]);
   const service = createGarminService({ database, client, now: () => FIXED_NOW });
 
-  const result = await service.sync();
+  const result = await service.sync({ userId: 7 });
   assert.equal(result.added, 1);
   assert.deepEqual(state.inserts[0][1], ["1000000001"]);
   assert.deepEqual(state.inserts[0][4], ["Renamed"]);
@@ -367,7 +367,7 @@ test("an invalid key is remembered for Settings and cleared by the next good syn
   };
   const service = createGarminService({ database, client, now: () => FIXED_NOW });
 
-  const error = await service.sync().catch((caught) => caught);
+  const error = await service.sync({ userId: 7 }).catch((caught) => caught);
   assert.equal(error.code, "key_invalid");
   assert.deepEqual(await service.getStatus(7), {
     configured: true,
@@ -378,7 +378,7 @@ test("an invalid key is remembered for Settings and cleared by the next good syn
   });
 
   fail = false;
-  await service.sync();
+  await service.sync({ userId: 7 });
   const status = await service.getStatus(7);
   assert.equal(status.error, null);
   assert.equal(status.message, null);
@@ -390,26 +390,22 @@ test("overlapping sync requests share one run", async () => {
   const client = fakeClient([ACTIVITIES]);
   const service = createGarminService({ database, client, now: () => FIXED_NOW });
 
-  const [first, second] = await Promise.all([service.sync(), service.sync({ userId: 7 })]);
+  const [first, second] = await Promise.all([service.sync({ userId: 7 }), service.sync({ userId: 7 })]);
   assert.equal(first, second);
   assert.equal(client.searches.length, 1);
   assert.equal(client.typeCalls, 1);
 });
 
-test("the key is tied to the only user and must be configured", async () => {
+test("each person syncs with their own key; no key means not configured", async () => {
   const { database } = memoryDatabase();
   const service = createGarminService({ database, client: fakeClient([]), now: () => FIXED_NOW });
-  const wrongUser = await service.sync({ userId: 8 }).catch((caught) => caught);
-  assert.equal(wrongUser.status, 403);
-
-  const twoUsers = memoryDatabase({ users: [{ id: 7 }, { id: 8 }] });
-  const ambiguous = await createGarminService({ database: twoUsers.database, client: fakeClient([]) })
-    .sync().catch((caught) => caught);
-  assert.equal(ambiguous.status, 409);
+  assert.equal((await service.sync({ userId: 7 })).fetched, 0);
+  await assert.rejects(service.sync(), /needs a user/);
 
   const unconfigured = createGarminService({ database, client: { configured: false } });
-  const notConfigured = await unconfigured.sync().catch((caught) => caught);
+  const notConfigured = await unconfigured.sync({ userId: 7 }).catch((caught) => caught);
   assert.equal(notConfigured.code, "not_configured");
+  assert.match(notConfigured.message, /Settings → Connections/);
   assert.deepEqual(await unconfigured.getStatus(7), {
     configured: false, lastSyncedAt: null, lastAttemptAt: null, error: null, message: null
   });
@@ -432,8 +428,8 @@ test("the scheduler runs at startup and logs failures without the key", async ()
   await new Promise((resolve) => setTimeout(resolve, 20));
   scheduler.stop();
 
-  assert.deepEqual(lines, [["Garmin sync failed:", "key_invalid (HTTP 401)"]]);
+  assert.deepEqual(lines, [["Garmin sync failed for user 7:", "key_invalid (HTTP 401)"]]);
   assert.equal(JSON.stringify(lines).includes(API_KEY), false);
   assert.equal(state.syncState.last_error_code, "key_invalid");
-  assert.equal(startGarminScheduler({ service: { configured: false } }), null);
+  assert.equal(startGarminScheduler({ service: {} }), null);
 });

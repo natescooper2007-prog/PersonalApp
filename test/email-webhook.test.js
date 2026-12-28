@@ -19,13 +19,23 @@ function message(overrides = {}) {
   };
 }
 
-async function startServer(t, { database, emailExtractor, webhookSecret = WEBHOOK_SECRET }) {
+// Each person's script sends their own token; this one belongs to user 7.
+function fakeConnections(token = WEBHOOK_SECRET) {
+  return {
+    async intakeUser(supplied) {
+      return supplied === token ? { id: 7, time_zone: "America/Toronto", role: "owner" } : null;
+    },
+    async record() {}
+  };
+}
+
+async function startServer(t, { database, emailExtractor, connections = fakeConnections() }) {
   const app = express();
   app.use(express.json());
   app.use("/api/school/email", createEmailWebhookRouter({
     database,
     emailExtractor,
-    webhookSecret,
+    connections,
     now: () => Date.parse("2026-12-17T20:00:00Z"),
     logger: { error() {} }
   }));
@@ -66,9 +76,14 @@ test("email webhook deduplicates messages and stores candidates without storing 
     async query(sql, values = []) {
       const statement = sql.replace(/\s+/g, " ").trim();
       queries.push({ statement, values });
-      if (statement.includes("SELECT id, time_zone FROM users")) {
-        return { rows: [{ id: 7, time_zone: "America/Toronto" }] };
+      // The monthly Claude cap: user 7 is under it.
+      if (statement.startsWith("SELECT id, role, time_zone, claude_monthly_cap FROM users")) {
+        return { rows: [{ id: 7, role: "owner", time_zone: "America/Toronto", claude_monthly_cap: null }] };
       }
+      if (statement.includes("FROM app_settings")) return { rows: [] };
+      // Features: no rows, so this owner has email intake on.
+      if (statement.includes("FROM user_features") || statement.includes("FROM user_nav")) return { rows: [] };
+      if (statement.startsWith("WITH used AS")) return { rows: [{ calls: 1 }] };
       if (statement.startsWith("INSERT INTO email_messages")) {
         if (claimed) return { rows: [] };
         claimed = true;

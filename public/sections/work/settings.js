@@ -45,7 +45,7 @@ export async function render(root, { api, setTitle, setBack }) {
       el("section", { class: "card wk-form" },
         el("h2", { class: "wk-card-title" }, "Applications tab"),
         !mirror.configured
-          ? el("p", { class: "muted" }, "The Google Sheet isn't configured on the server.")
+          ? el("p", { class: "muted" }, "No Google Sheet is connected. ", el("a", { href: "/settings/connections" }, "Add yours in Settings → Connections"), ".")
           : [
             el("p", { class: "wk-hint" }, "Applications sync both ways with the “Applications” tab. A row you add there (with a Company and Role) comes into the app, and a cell you change there wins over the app. Next date, Contacts and Last activity are filled in by the app; anything typed there is moved into Notes. Rows are never deleted. The tab is read when you open Applications, every 10 minutes, and on Update now."),
             el("p", { class: mirror.lastError ? "wk-hint wk-warn" : "muted wk-hint" },

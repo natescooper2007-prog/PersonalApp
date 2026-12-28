@@ -15,7 +15,10 @@ function lineText(item) {
   return item.amount ? `${item.amount} ${item.name}` : item.name;
 }
 
-export function renderGrocery(root, { api }) {
+export function renderGrocery(root, { api, has = () => true }) {
+  // The grocery list and the Sometimes / Costco lists are separate features.
+  const groceryOn = has("cooking.grocery");
+  const keptOn = has("cooking.sometimes");
   const state = {
     data: null,
     loadError: null,
@@ -46,7 +49,8 @@ export function renderGrocery(root, { api }) {
   };
   const sometimes = createSometimes({ ...keptListOptions, list: "sometimes" });
   const costco = createSometimes({ ...keptListOptions, list: "costco" });
-  root.replaceChildren(el("div", { class: "ck-grocery-page" }, body, sometimes.node, costco.node));
+  root.replaceChildren(el("div", { class: "ck-grocery-page" },
+    groceryOn ? body : null, keptOn ? sometimes.node : null, keptOn ? costco.node : null));
 
   function say(text, type = "info") {
     state.message = text ? { text, type } : null;
@@ -353,13 +357,15 @@ export function renderGrocery(root, { api }) {
   }
 
   draw();
-  load().then(draw);
-  sometimes.load();
-  costco.load();
+  if (groceryOn) load().then(draw);
+  if (keptOn) {
+    sometimes.load();
+    costco.load();
+  }
 
   // Pick up changes made on the website when you come back to the app.
   const onVisible = () => {
-    if (document.visibilityState === "visible" && !state.busy && state.editingId === null && state.menuId === null) {
+    if (groceryOn && document.visibilityState === "visible" && !state.busy && state.editingId === null && state.menuId === null) {
       load({ quiet: true }).then(draw);
     }
   };

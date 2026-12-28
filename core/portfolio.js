@@ -1,4 +1,4 @@
-// The resume's facts: GET {PORTFOLIO_API_URL}/api/resume with a Bearer key (the
+// The resume's facts: GET {your portfolio site}/api/resume with a Bearer key (the
 // format agreed in Work part 3, see README), or data/portfolio-sample.json until
 // the portfolio site exists. Anything that doesn't match the format is reported,
 // field by field, instead of guessed at.
@@ -187,8 +187,8 @@ function validatePortfolio(raw) {
 
 // { portfolio, source: 'api' | 'sample' }
 async function loadPortfolio({
-  url = process.env.PORTFOLIO_API_URL,
-  apiKey = process.env.PORTFOLIO_API_KEY,
+  url,
+  apiKey,
   fetchImpl = globalThis.fetch,
   samplePath = SAMPLE_PATH
 } = {}) {
@@ -203,13 +203,13 @@ async function loadPortfolio({
     }
   } else {
     source = "api";
-    if (!apiKey) throw new PortfolioError("PORTFOLIO_API_URL is set but PORTFOLIO_API_KEY isn't.", { status: 503 });
+    if (!apiKey) throw new PortfolioError("Your portfolio connection has an address but no key. Save the key in Settings → Connections.", { status: 503 });
     let endpoint;
     try {
       endpoint = new URL("api/resume", url.endsWith("/") ? url : `${url}/`);
       if (!/^https?:$/.test(endpoint.protocol)) throw new Error("bad");
     } catch {
-      throw new PortfolioError("PORTFOLIO_API_URL isn't a web address.", { status: 503 });
+      throw new PortfolioError("Your portfolio address isn't a web address. Fix it in Settings → Connections.", { status: 503 });
     }
     let response;
     try {
@@ -221,7 +221,7 @@ async function loadPortfolio({
     } catch {
       throw new PortfolioError("Couldn't reach your portfolio site (no answer within 10 seconds).");
     }
-    if (response.status === 401 || response.status === 403) throw new PortfolioError("Your portfolio site refused the key (PORTFOLIO_API_KEY).");
+    if (response.status === 401 || response.status === 403) throw new PortfolioError("Your portfolio site refused the key. Save a new one in Settings → Connections.");
     if (!response.ok) throw new PortfolioError(`Your portfolio site answered HTTP ${response.status}.`);
     const length = Number(response.headers.get("content-length") || 0);
     if (length > MAX_BYTES) throw new PortfolioError("Your portfolio data is over 1 MB.");

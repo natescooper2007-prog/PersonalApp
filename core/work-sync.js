@@ -28,8 +28,9 @@ const {
 const DEFAULT_TAB = "Networking contacts";
 const DEFAULT_COMPANIES_TAB = "Toronto + GTA tech";
 
-const tabName = () => process.env.WORK_CONTACTS_TAB || DEFAULT_TAB;
-const companiesTabName = () => process.env.WORK_COMPANIES_TAB || DEFAULT_COMPANIES_TAB;
+// Tab names: the person's own (Settings → Connections), or the defaults.
+const tabName = (sheets) => sheets?.tabs?.contacts || DEFAULT_TAB;
+const companiesTabName = (sheets) => sheets?.tabs?.companies || DEFAULT_COMPANIES_TAB;
 
 class WorkSyncError extends Error {
   constructor(message, status = 502) {
@@ -47,17 +48,9 @@ async function lockContacts(client, userId) {
   await client.query("SELECT pg_advisory_xact_lock($1, $2)", [LOCK_ID, Number(userId)]);
 }
 
-// The sheet belongs to one person: sync only while the hub has one user (like Brightspace).
-async function assertOnlyUser(db, userId) {
-  const { rows } = await db.query("SELECT id::text AS id FROM users ORDER BY id LIMIT 2");
-  if (rows.length !== 1 || rows[0].id !== String(userId)) {
-    throw new WorkSyncError("The Google Sheet is linked to the hub's only user, and this hub has more than one.", 409);
-  }
-}
-
 async function readTab(sheets) {
-  const tab = await sheets.getTab(tabName());
-  if (!tab) throw new WorkSyncError(`The sheet has no tab called “${tabName()}”.`, 404);
+  const tab = await sheets.getTab(tabName(sheets));
+  if (!tab) throw new WorkSyncError(`The sheet has no tab called “${tabName(sheets)}”.`, 404);
   const width = Math.max(tab.columnCount, 1);
   const values = await sheets.readRange(`${quoteTab(tab.title)}!A1:${columnLetter(width - 1)}${tab.rowCount}`);
   const header = values[0] || [];
@@ -97,7 +90,6 @@ async function setupPreview({ sheets }) {
 
 // Adds the three columns, the four-stage dropdown, then syncs.
 async function setupSheet({ database, sheets, userId, today }) {
-  await assertOnlyUser(database, userId);
   const { tab, header, missing } = await readTab(sheets);
   const original = missing.filter((key) => !NEW_COLUMNS.includes(key));
   if (original.length) {
@@ -154,7 +146,6 @@ const DB_COLUMNS = ["name", "stage", "company", "role", "connected_via", "last_c
 
 // One sync pass. Returns a summary; throws WorkSyncError or SheetsError.
 async function syncContacts({ database, sheets, userId, today, setup = false }) {
-  await assertOnlyUser(database, userId);
   const { tab, values, columns, missing } = await readTab(sheets);
   if (missing.length) {
     const names = missing.map((key) => COLUMNS[key]);
@@ -374,7 +365,7 @@ function seenValues(fields, interactions) {
 async function refreshCompanies({ database, sheets, userId }) {
   let names = [];
   try {
-    const tab = await sheets.getTab(companiesTabName());
+    const tab = await sheets.getTab(companiesTabName(sheets));
     if (tab) {
       const rows = await sheets.readRange(`${quoteTab(tab.title)}!A2:A${tab.rowCount}`);
       names = [...new Set(rows.map((row) => String(row[0] ?? "").replace(/\s+/g, " ").trim()).filter(Boolean))].slice(0, 2000);
@@ -393,4 +384,4 @@ async function recordFailure(database, userId, error) {
   ).catch(() => {});
 }
 
-module.exports = { WorkSyncError, assertOnlyUser, lockContacts, recordFailure, setupPreview, setupSheet, syncContacts, tabName };
+module.exports = { WorkSyncError, lockContacts, recordFailure, setupPreview, setupSheet, syncContacts, tabName };

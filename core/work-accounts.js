@@ -4,9 +4,8 @@
 const crypto = require("node:crypto");
 const { createTokenCrypto } = require("./token-crypto");
 const { mirrorRows } = require("./sheet-mirror");
-const { assertOnlyUser } = require("./work-sync");
 
-const ACCOUNTS_TAB = () => process.env.WORK_ACCOUNTS_TAB || "Accounts";
+const ACCOUNTS_TAB = (sheets) => sheets?.tabs?.accounts || "Accounts";
 const DELETED = "Deleted in app";
 const MAX_PASSWORD = 500;
 
@@ -43,7 +42,6 @@ function generatePassword(length = 20) {
 }
 
 async function mirrorAccounts({ database, sheets, userId }) {
-  await assertOnlyUser(database, userId);
   const { rows } = await database.query(
     `SELECT w.sheet_key, w.site, w.url, w.username, w.notes, w.password_encrypted IS NOT NULL AS has_password, a.company, a.role
      FROM work_accounts w LEFT JOIN work_applications a ON a.id = w.application_id AND a.user_id = w.user_id
@@ -52,7 +50,7 @@ async function mirrorAccounts({ database, sheets, userId }) {
   );
   const result = await mirrorRows({
     sheets,
-    tabName: ACCOUNTS_TAB(),
+    tabName: ACCOUNTS_TAB(sheets),
     columns: COLUMNS,
     rows: rows.map((row) => ({
       appId: row.sheet_key,

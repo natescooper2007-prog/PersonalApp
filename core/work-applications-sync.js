@@ -18,7 +18,6 @@ const { columnLetter, quoteTab } = require("./google-sheets");
 const { cellValue, isValidDate, parseDate } = require("./work-contacts");
 const { STATUSES, WORK_MODES, statusLabel, workModeLabel } = require("./work-applications");
 const { APPS_TAB, COLUMNS, DELETED, cellsFor, ensureApplicationsTab, loadApplications } = require("./work-applications-sheet");
-const { assertOnlyUser } = require("./work-sync");
 const { startOfLocalDay } = require("./time");
 
 const EDITABLE = ["company", "role", "status", "applied", "location", "mode", "salary", "link", "notes", "description"];
@@ -128,7 +127,6 @@ async function matchContacts(client, userId, text) {
 }
 
 async function syncApplications({ database, sheets, userId, timeZone, today }) {
-  await assertOnlyUser(database, userId);
   const { tab, quoted, values, at, headerWrites, width } = await readTab(sheets);
   const notes = [];
   const writes = [...headerWrites];
@@ -349,21 +347,38 @@ const pendingSyncs = (database) => [...(queues.get(database)?.values() || [])];
 
 module.exports = { APPS_TAB, EDITABLE, canon, pendingSyncs, queueApplicationsSync, statusLabel, syncApplications };
 
-// Reads the tab every 10 minutes (rows typed in the sheet), for the hub's only user.
-function startApplicationsSheetScheduler({ database, sheets, intervalMs = 10 * 60 * 1000, logger = console, todayFor }) {
-  if (!sheets?.configured) return null;
+// Reads each person's Applications tab every 10 minutes (rows typed in the sheet),
+// one person after another; one failure doesn't stop the rest.
+// sheets (tests): one client for everyone instead of each person's saved sheet.
+function startApplicationsSheetScheduler({ database, connections, sheets = null, intervalMs = 10 * 60 * 1000, logger = console, todayFor, pauseMs }) {
+  if (sheets && !sheets.configured) return null;
   const { today } = require("./time");
   const { recordMirrorFailure } = require("./work-applications-sheet");
+  const { createSheetsClient } = require("./google-sheets");
+  const { createConnections, forEachUser } = require("./connections");
+  const store = connections || createConnections({ database });
+  const sheetsFor = sheets
+    ? async () => sheets
+    : store.perUser("work_sheet", (connection) => createSheetsClient({ spreadsheetId: connection.config.sheetId, tabs: connection.config.tabs }));
   const run = async () => {
     try {
-      const { rows } = await database.query("SELECT id::text AS id, time_zone FROM users ORDER BY id LIMIT 2");
-      if (rows.length !== 1) return;
-      const result = await queueApplicationsSync({
-        database, sheets, userId: rows[0].id, timeZone: rows[0].time_zone,
-        today: (todayFor || ((tz) => today(tz).date))(rows[0].time_zone)
-      }, recordMirrorFailure);
-      if (result?.error) logger.error("Applications sheet sync failed:", result.error.message);
-      else if (result?.created) logger.info(`Applications sheet sync: ${result.created} added from the sheet.`);
+      const users = sheets
+        ? (await database.query("SELECT id::text AS id, time_zone FROM users WHERE disabled_at IS NULL ORDER BY id")).rows
+        : await store.usersWith("work_sheet", ["work.applications"]);
+      const results = await forEachUser(users, async (user) => {
+        const userSheets = await sheetsFor(user.id);
+        if (!userSheets?.configured) return null;
+        const result = await queueApplicationsSync({
+          database, sheets: userSheets, userId: user.id, timeZone: user.time_zone,
+          today: (todayFor || ((tz) => today(tz).date))(user.time_zone)
+        }, recordMirrorFailure);
+        if (result?.error) throw result.error;
+        return result;
+      }, { pauseMs });
+      for (const { user, result, error } of results) {
+        if (error) logger.error(`Applications sheet sync failed for user ${user.id}:`, error.message);
+        else if (result?.created) logger.info(`Applications sheet sync: ${result.created} added from the sheet for user ${user.id}.`);
+      }
     } catch (error) {
       logger.error("Applications sheet sync failed:", error.message);
     }

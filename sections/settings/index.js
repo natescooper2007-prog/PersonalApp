@@ -1,10 +1,4 @@
-// Settings section: server-side module. See SPEC.md and core/sections.js.
+// The settings section's router. Its title, icon, pages and parts are in core/features.js.
 const { createRouter } = require("./routes");
 
-module.exports = {
-  id: "settings",
-  title: "Settings",
-  icon: "settings",
-  placement: "more",
-  createRouter
-};
+module.exports = { createRouter };

@@ -378,3 +378,4 @@ body.ck-dragging, body.ck-dragging * { cursor: grabbing !important; user-select:
 .ck-some-edit { display: grid; gap: 8px; padding: 0 12px 12px 44px; }
 .ck-some-confirm { display: grid; gap: 8px; padding: 12px; }
 .ck-some-confirm p { margin: 0; overflow-wrap: anywhere; }
+.ck-mode-switch[hidden] { display: none; }

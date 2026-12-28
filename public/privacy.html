@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Privacy · Hub</title>
+  <meta name="theme-color" content="#0f1412">
+  <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body class="privacy-page">
+  <main class="privacy">
+    <p><a href="/">‹ Back to the Hub</a></p>
+    <h1>Privacy</h1>
+    <p class="muted">The Hub is a small, invite-only app. This page says what it keeps about you, who else sees it, and how to remove it.</p>
+
+    <h2>What's stored</h2>
+    <ul>
+      <li><strong>Your account:</strong> your username, your time zone, and a hash of your password (never the password itself).</li>
+      <li><strong>What you add:</strong> to-dos, ideas, reminders, school courses and deadlines, workouts, recipe cards and grocery sorting fixes, triathlon checklists, DragonVale progress, and Work contacts, applications, notes and resumes. Saved Work account passwords are encrypted.</li>
+      <li><strong>What your connections bring in:</strong> deadlines from your Brightspace feed, Garmin activity summaries (type, date, time, distance), and deadlines found in emails your Gmail script sends. For emails, the Hub keeps only the sender, the subject and the deadlines it found, never the email itself.</li>
+      <li><strong>Your connection settings:</strong> feed addresses and keys are encrypted, and the app only ever shows their last 4 characters.</li>
+    </ul>
+    <p>Google Calendar events are read when you open School and aren't stored. Uploaded syllabus PDFs and their text aren't kept, only the deadlines you approve.</p>
+
+    <h2>Who sees it</h2>
+    <ul>
+      <li>Only you. Other people with accounts can't see your data.</li>
+      <li>Your data isn't sold or shared, and isn't used for ads. There's no tracking or analytics. The one cookie keeps you logged in.</li>
+      <li>The Hub runs on Render (the server) and Neon (the database).</li>
+      <li>Things you connect get what they need: your Google Sheets get the rows you sync, and your recipe site gets your grocery list changes.</li>
+    </ul>
+
+    <h2>Claude (Anthropic)</h2>
+    <p>Some features send text to Claude, Anthropic's AI, through its API. Each person has a monthly cap on these calls:</p>
+    <ul>
+      <li><strong>Syllabus upload:</strong> the PDF's text, to find deadlines.</li>
+      <li><strong>Gmail deadlines:</strong> the text of each email your script sends.</li>
+      <li><strong>Course names:</strong> new course names, to merge duplicates (names only).</li>
+      <li><strong>Grocery list:</strong> item names Claude hasn't sorted before (names only).</li>
+      <li><strong>Job quick add:</strong> the text of the job posting page.</li>
+      <li><strong>Resumes:</strong> your portfolio and the job description.</li>
+    </ul>
+    <p>Anthropic processes this under its API terms (<a href="https://www.anthropic.com/legal" rel="noopener">anthropic.com/legal</a>). Nothing else is sent to Claude.</p>
+
+    <h2>Getting your data, or deleting it</h2>
+    <ul>
+      <li><strong>Download:</strong> Settings → Account → Download my data gives you everything above as a JSON file. Passwords and keys aren't included, and resume PDFs are listed by name only.</li>
+      <li><strong>Delete:</strong> Settings → Account → Delete my account deletes your account and all of its data at once. This can't be undone.</li>
+    </ul>
+    <p>Questions? Ask the person who invited you; they run this Hub.</p>
+  </main>
+</body>
+</html>

@@ -1,10 +1,4 @@
-// Cooking section: server-side module. See SPEC.md and core/sections.js.
+// The cooking section's router. Its title, icon, pages and parts are in core/features.js.
 const { createRouter } = require("./routes");
 
-module.exports = {
-  id: "cooking",
-  title: "Cooking",
-  icon: "cooking",
-  placement: "tab",
-  createRouter
-};
+module.exports = { createRouter };

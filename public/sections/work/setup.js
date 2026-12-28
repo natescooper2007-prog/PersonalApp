@@ -22,7 +22,7 @@ export async function render(root, { api, setTitle, setBack, navigate }) {
     }
     const { sync } = contacts;
     if (!sync.configured) {
-      setChildren(page, el("p", { class: "card" }, "The Google Sheet isn't configured on the server (GOOGLE_SERVICE_ACCOUNT_JSON_BASE64 and GOOGLE_SHEET_ID)."));
+      setChildren(page, el("p", { class: "card" }, "No Google Sheet is connected. ", el("a", { href: "/settings/connections" }, "Add yours in Settings → Connections"), "."));
       return;
     }
     if (sync.setUp) return drawStatus(sync);

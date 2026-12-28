@@ -612,3 +612,34 @@
 .dv-no-trait { flex: 1 1 130px; font-size: 0.85rem; }
 .dv-rift-name, .dv-inline-link { min-width: 44px; }
 .dv-row-buttons .dv-got-it { flex: 1 1 auto; }
+
+/* ---------- Breeding odds ---------- */
+
+.dv-odds { display: grid; gap: 4px; }
+.dv-pair-odds { display: grid; gap: 4px; }
+.dv-pair-odds-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dv-pair-odds-text { flex: 1; min-width: 0; margin: 0; font-size: 0.9rem; overflow-wrap: anywhere; }
+.dv-pair-odds-text .dv-inline-link { min-height: 44px; vertical-align: middle; }
+.dv-odds-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  min-width: 64px;
+  min-height: 44px;
+  padding: 0 6px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font-weight: 700;
+  font-size: 0.86rem;
+}
+.dv-odds-chevron { width: 16px; height: 16px; transition: transform 0.15s; }
+.dv-odds-toggle[aria-expanded="true"] .dv-odds-chevron { transform: rotate(90deg); }
+.dv-outcomes { display: grid; gap: 4px; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); }
+.dv-outcome-line { margin: 0; font-size: 0.86rem; line-height: 1.45; }
+.dv-outcome-target { font-weight: 750; color: var(--accent); }
+.dv-odds-others > summary { display: flex; align-items: center; min-height: 44px; color: var(--text-muted); font-size: 0.88rem; cursor: pointer; }
+.dv-step-chance { color: var(--text-muted); font-size: 0.85rem; }
+.dv-inline-link { justify-content: center; }

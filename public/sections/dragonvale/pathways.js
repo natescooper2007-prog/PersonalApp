@@ -106,7 +106,9 @@ async function treePage(root, { api, setTitle, setBack }, dragonId) {
         ? [el("h2", { class: "section-heading" }, "In order"),
           el("ol", { class: "card dv-steps" }, steps.map((step) => el("li", {},
             el("span", { class: "dv-step-name" }, step.name), " = ", step.parents.join(" + "),
-            step.onList ? el("span", { class: "dv-tag" }, "On list") : null)))]
+            step.percent ? el("span", { class: "dv-step-chance" }, ` ≈${step.percent}`) : null,
+            step.onList ? el("span", { class: "dv-tag" }, "On list") : null))),
+          data.assumptions ? el("p", { class: "muted dv-rift-note" }, `≈ ${data.assumptions}`) : null]
         : null,
       el("p", { class: "muted dv-hint" }, "Pairs are suggestions from the wiki's breeding hints and the dragons you own; check traits, caves and alignment on each dragon's page."));
   }

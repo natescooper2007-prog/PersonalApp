@@ -6,6 +6,8 @@
 // limited: Map(id -> ends_on|null), event: null | { name, custom, endsOn,
 // dragons: Map(id -> { breedable, ends_on }) } }.
 
+const { CAVES, canBreed, canHaveTrait, outcomes, rankPairs } = require("./dragonvale-odds");
+
 const MAX_DEPTH = 6;
 
 // ---- Availability ----
@@ -118,95 +120,129 @@ function covers(hint, a, b) {
   return true;
 }
 
-// Pairs that fit the hint, best first (fewest dragons you'd still need), at
-// most one per first parent. -> [{ parents: [dragon, dragon], owned: n }]
-function suggestPairs(target, world, player, { limit = 4, pool = candidatePool(world, player, null) } = {}) {
+// What `available(dragon)` means for odds: can it hatch right now?
+const hatchableNow = (player) => (dragon) => {
+  const availability = availabilityOf(dragon, player);
+  return availability.state !== "unavailable" && availability.breedable !== false;
+};
+const oddsContext = (world, player) => ({ world, player, available: hatchableNow(player) });
+
+// Traits a pair would need for this target (RequiredDragonTraits by slot,
+// RequiredTraits on the first parent that can have it). -> [traitA, traitB]
+function assumedTraits(hint, a, b) {
+  const traits = [null, null];
+  if (hint.required_dragon_traits.length && hint.required_dragons.length === 2) {
+    const index = a.name === hint.required_dragons[0] ? 0 : 1;
+    traits[0] = hint.required_dragon_traits[index] || null;
+    traits[1] = hint.required_dragon_traits[1 - index] || null;
+  }
+  for (const trait of hint.required_traits) {
+    if (traits.includes(trait)) continue;
+    const slot = [a, b].findIndex((dragon, index) => !traits[index] && canHaveTrait(dragon, trait));
+    if (slot >= 0) traits[slot] = trait;
+  }
+  return traits;
+}
+
+// Raw candidate pairs (pool entries) that cover the hint: the named pair; the
+// named parent with every partner; else pairs from the tightest dragons (fewest
+// elements beyond what's needed) plus the cheapest pairs (owned / buy first).
+const MAX_RAW_PAIRS = 600;
+function rawPairs(hint, usable, entry, world) {
+  const fixed = hint.required_dragons.map((name) => world.byName.get(name)).filter(Boolean).map(entry);
+  if (fixed.length >= 2) return [[fixed[0], fixed[1]]];
+  if (fixed.length === 1) {
+    return usable.filter((b) => b.dragon.id !== fixed[0].dragon.id && covers(hint, fixed[0], b)).slice(0, MAX_RAW_PAIRS).map((b) => [fixed[0], b]);
+  }
+  const needed = new Set([...parentElements(hint), ...hint.both_parents_elements]);
+  const pairs = [];
+  const seen = new Set();
+  const add = (a, b) => {
+    const key = [a.dragon.id, b.dragon.id].sort().join("+");
+    if (seen.has(key) || a === b || !covers(hint, a, b)) return;
+    seen.add(key);
+    pairs.push([a, b]);
+  };
+  const helps = (item) => !needed.size || hint.minimum_elements || item.dragon.elements.some((element) => needed.has(element));
+  const extraOf = (item) => item.dragon.elements.filter((element) => !needed.has(element)).length;
+  const tight = usable.filter(helps).sort((x, y) => extraOf(x) - extraOf(y) || x.cost - y.cost).slice(0, 40);
+  for (let i = 0; i < tight.length && pairs.length < MAX_RAW_PAIRS; i += 1) {
+    for (let j = i + 1; j < tight.length && pairs.length < MAX_RAW_PAIRS; j += 1) add(tight[i], tight[j]);
+  }
+  // Cheapest (owned, then buy): the first partner that fits each of the first dragons.
+  for (const a of usable.filter(helps).slice(0, 60)) {
+    const b = usable.find((item) => item !== a && covers(hint, a, item));
+    if (b) add(a, b);
+  }
+  return pairs;
+}
+
+// Pairs that fit the hint, best first by the odds model (core/dragonvale-odds.js:
+// chance, then fewer extra elements, fewer competing rare results, owned, traits,
+// breeding time). -> [{ parents: [dragon, dragon], owned: n, odds: scored pair }]
+function suggestPairs(target, world, player, { limit = 4, pool = candidatePool(world, player, null), detailFor = 8 } = {}) {
   const hint = world.hints.get(String(target.id));
   if (!hint || !describeHint(hint).breedable) return [];
   const usable = pool.filter((item) => String(item.dragon.id) !== String(target.id));
   const entry = (dragon) => usable.find((item) => item.dragon.id === dragon.id) ||
     { dragon, owned: player.owned.has(String(dragon.id)), buy: isBuyable(dragon), cost: player.owned.has(String(dragon.id)) ? 0 : 3 };
-  const result = (a, b) => ({ parents: [a.dragon, b.dragon], owned: [a, b].filter((item) => item.owned).length, score: a.cost + b.cost });
-  const fixed = hint.required_dragons.map((name) => world.byName.get(name)).filter(Boolean).map(entry);
-
-  if (fixed.length >= 2) return [result(fixed[0], fixed[1])];
-  const found = [];
-  if (fixed.length === 1) {
-    for (const b of usable) {
-      if (b.dragon.id !== fixed[0].dragon.id && covers(hint, fixed[0], b)) found.push(result(fixed[0], b));
-      if (found.length >= limit) break;
-    }
-    return found;
-  }
-  const needed = new Set([...parentElements(hint), ...hint.both_parents_elements]);
-  const seen = new Set();
-  for (const a of usable) {
-    if (needed.size && !hint.minimum_elements && !a.dragon.elements.some((element) => needed.has(element))) continue;
-    // usable is sorted by cost: stop once nothing later can beat the worst kept pair.
-    if (found.length >= limit && a.cost + usable[0].cost >= found[found.length - 1].score) break;
-    const b = usable.find((item) => item !== a && covers(hint, a, item));
-    if (!b) continue;
-    const key = [a.dragon.id, b.dragon.id].sort().join("+");
-    if (seen.has(key)) continue;
-    seen.add(key);
-    found.push(result(a, b));
-    found.sort((x, y) => x.score - y.score);
-    if (found.length > limit) found.length = limit;
-  }
-  return found;
+  const byId = new Map();
+  const candidates = rawPairs(hint, usable, entry, world).map(([a, b]) => {
+    byId.set(String(a.dragon.id), a);
+    byId.set(String(b.dragon.id), b);
+    const traits = assumedTraits(hint, a.dragon, b.dragon);
+    return [a, b].map((item, index) => ({ dragon: item.dragon, trait: traits[index], owned: item.owned, buy: item.buy, cost: item.cost, ready: item.owned && !traits[index] }));
+  });
+  const ranked = rankPairs(target, candidates, oddsContext(world, player), { detailFor });
+  // A hint the odds rules can't check (e.g. no pair rule) keeps the plain covering pairs.
+  const scored = ranked.length ? ranked : candidates.map((parents) => ({ parents: parents.map((p) => ({ id: String(p.dragon.id), name: p.dragon.name, trait: p.trait, owned: p.owned, ready: p.ready })), chance: null, extra: 0, competing: null, owned: 0, ready: 0, seconds: 0 }));
+  return scored.slice(0, limit).map((odds) => {
+    const parents = odds.parents.map((parent) => byId.get(parent.id).dragon);
+    return { parents, owned: odds.owned, odds };
+  });
 }
 
 const suggestPair = (target, world, player) => suggestPairs(target, world, player, { limit: 1 })[0] || null;
 
 // ---- What two parents make ----
 
-// Does the hint say anything a pair can be checked against?
-const hasPairRule = (hint) => Boolean(hint.required_dragons.length || parentElements(hint).length ||
-  hint.both_parents_elements.length || hint.minimum_elements || hint.any_pair);
-
-const isPrimary = (dragon) => isBuyable(dragon) && dragon.elements.length === 1;
-
-// Dragons two parents can breed. exact: the hint names these parents (and any
-// elements it also asks for are covered), available now. possible: no named
-// parents, the pair covers the elements, available now. exactNotNow: named
-// these parents but can't be bred at the moment (shown as a note).
+// Breeding page, "By parents": what two parents can hatch, by the wiki's Breeding
+// Sandbox rules (core/dragonvale-odds.js `outcomes`): the pool of both parents'
+// elements, each dragon's hint, cave and availability, and the parent rule. Two
+// primaries of opposite elements (Fire + Cold) can't breed, so they get nothing.
+// Parents carry no trait here, so dragons that need a trait aren't listed.
+// -> { exact, exactNotNow, possible, cannotBreed }; each entry
+//    { dragon, availability, odds (0..1 | null, the wiki's estimate), cave, parent, notes }.
+// exact: the wiki names these parents; possible: everything else they can hatch now.
 function childrenOf(parentA, parentB, world, player) {
-  const pair = [{ dragon: parentA }, { dragon: parentB }];
-  const exact = [];
-  const possible = [];
-  const exactNotNow = [];
-  for (const dragon of world.dragons.values()) {
-    if (dragon.in_wiki === false) continue;
-    const hint = world.hints.get(String(dragon.id));
-    const availability = availabilityOf(dragon, player);
-    const now = availability.state === "available" && availability.breedable;
-    // Primaries (Fire, Plant…) have no wiki hint: a parent with the element can breed one.
-    if (!hint && isPrimary(dragon)) {
-      if (now && pair.some(({ dragon: parent }) => parent.elements.includes(dragon.elements[0]))) possible.push({ dragon, availability });
-      continue;
+  const parents = [{ dragon: parentA, trait: null }, { dragon: parentB, trait: null }];
+  if (!canBreed(parentA, parentB)) return { exact: [], exactNotNow: [], possible: [], cannotBreed: true };
+  const now = new Map();
+  const ever = new Map();
+  // A dragon that needs the Rift or a Coop cave is listed with that cave.
+  for (const cave of [CAVES.Normal, CAVES.Rift, CAVES.Coop]) {
+    for (const item of outcomes(parents, { world, player, cave, available: hatchableNow(player) })) {
+      if (!now.has(item.id)) now.set(item.id, { ...item, cave });
     }
-    if (!hint || !describeHint(hint).breedable || !hasPairRule(hint)) continue;
-    if (hint.required_dragons.length) {
-      // Every named parent must be one of the two (a dragon named twice needs both).
-      const left = [String(parentA.id), String(parentB.id)];
-      const fits = hint.required_dragons.every((name) => {
-        const index = left.indexOf(String(world.byName.get(name)?.id));
-        if (index < 0) return false;
-        left.splice(index, 1);
-        return true;
-      });
-      if (!fits || !covers(hint, ...pair)) continue;
-      (now ? exact : exactNotNow).push({ dragon, availability });
-    } else if (now && (hint.any_pair || covers(hint, ...pair))) {
-      possible.push({ dragon, availability });
+    for (const item of outcomes(parents, { world, player, cave, available: () => true })) {
+      if (!ever.has(item.id)) ever.set(item.id, { ...item, cave });
     }
   }
+  const entry = (item) => {
+    const dragon = world.dragons.get(item.id);
+    return { dragon, availability: availabilityOf(dragon, player), odds: item.odds, cave: item.cave, parent: item.parent, notes: item.notes };
+  };
+  const named = (item) => !item.parent && (world.hints.get(item.id)?.required_dragons?.length || 0) > 0;
+  const exact = [];
+  const possible = [];
+  for (const item of now.values()) (named(item) ? exact : possible).push(entry(item));
+  const exactNotNow = [...ever.values()].filter((item) => named(item) && !now.has(item.id)).map(entry);
   // Ones you don't own first, then event, limited, permanent; game order inside each.
   const rank = { event: 0, limited: 1, permanent: 2 };
   const order = (a, b) => player.owned.has(String(a.dragon.id)) - player.owned.has(String(b.dragon.id)) ||
     (rank[a.availability.kind] ?? 3) - (rank[b.availability.kind] ?? 3) ||
     (a.dragon.wiki_order ?? 1e9) - (b.dragon.wiki_order ?? 1e9);
-  return { exact: exact.sort(order), possible: possible.sort(order), exactNotNow: exactNotNow.sort(order) };
+  return { exact: exact.sort(order), possible: possible.sort(order), exactNotNow: exactNotNow.sort(order), cannotBreed: false };
 }
 
 // ---- Pathways ----
@@ -240,7 +276,7 @@ function buildPathway(targetId, world, player) {
     for (const [index, pair] of pairs.entries()) {
       if (index > 0 && budget-- <= 0) break;
       const parents = pair.parents.map((parent) => build(parent.id, depth + 1, [...stack, node.id]));
-      const result = { ...node, status: "breed", complete: parents.every((parent) => parent.complete), lines: described.lines, parents };
+      const result = { ...node, status: "breed", complete: parents.every((parent) => parent.complete), lines: described.lines, parents, chance: pair.odds?.chance ?? null };
       if (result.complete) return result;
       first ||= result;
     }
@@ -261,7 +297,7 @@ function pathwaySteps(tree) {
     for (const parent of node.parents) walk(parent);
     if (seen.has(node.id)) return;
     seen.add(node.id);
-    steps.push({ dragonId: node.id, name: node.name, parents: node.parents.map((parent) => parent.name) });
+    steps.push({ dragonId: node.id, name: node.name, parents: node.parents.map((parent) => parent.name), parentIds: node.parents.map((parent) => parent.id), chance: node.chance ?? null });
   })(tree);
   return steps;
 }
@@ -317,6 +353,7 @@ module.exports = {
   describeHint,
   isBuyable,
   isRiftOnly,
+  oddsContext,
   pathwaySteps,
   riftGroups,
   suggestPair,

@@ -67,6 +67,19 @@ function candidate(overrides = {}) {
 }
 
 function startSchoolServer(t, database, dependencies = {}) {
+  // The monthly Claude cap (core/claude-usage.js): user 7 is under it.
+  const inner = database;
+  database = inner && {
+    ...inner,
+    async query(sql, values) {
+      if (sql.includes("claude_monthly_cap FROM users")) {
+        return { rows: [{ id: "7", role: "owner", time_zone: "America/Toronto", claude_monthly_cap: null }] };
+      }
+      if (sql.includes("FROM app_settings")) return { rows: [] };
+      if (sql.includes("INSERT INTO claude_usage")) return { rows: [{ calls: 1 }] };
+      return inner.query(sql, values);
+    }
+  };
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {

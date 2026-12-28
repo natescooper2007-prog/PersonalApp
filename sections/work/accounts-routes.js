@@ -61,15 +61,15 @@ function accountJson(row) {
   };
 }
 
-function registerAccountRoutes(router, { database, sheets, route, accountCrypto = loadAccountCrypto() }) {
+function registerAccountRoutes(router, { database, route, accountCrypto = loadAccountCrypto() }) {
   const mirrors = new Map();
   function queueMirror(req) {
-    if (!sheets.configured) return;
+    if (!req.sheets.configured) return;
     const userId = String(req.user.id);
     const previous = mirrors.get(userId) || Promise.resolve();
     const next = previous.catch(() => {}).then(async () => {
       try {
-        await mirrorAccounts({ database, sheets, userId });
+        await mirrorAccounts({ database, sheets: req.sheets, userId });
       } catch (error) {
         await recordAccountsFailure(database, userId, error);
       }
@@ -149,7 +149,7 @@ function registerAccountRoutes(router, { database, sheets, route, accountCrypto 
       applications: apps.rows,
       passwords: Boolean(accountCrypto),
       mirror: {
-        configured: sheets.configured,
+        configured: req.sheets.configured,
         lastSyncAt: state.rows[0]?.accounts_last_sync_at || null,
         lastError: state.rows[0]?.accounts_last_error || null
       }
@@ -161,7 +161,7 @@ function registerAccountRoutes(router, { database, sheets, route, accountCrypto 
   }));
 
   router.post("/accounts/sync", route(async (req, res, db) => {
-    if (!sheets.configured) throw httpError(503, "The Google Sheet isn't configured on the server.");
+    if (!req.sheets.configured) throw httpError(503, "Your Google Sheet isn't connected. Save its link in Settings → Connections.");
     queueMirror(req);
     await Promise.all(mirrors.values());
     const payload = await listPayload(db, req);

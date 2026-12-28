@@ -5,6 +5,7 @@
 // Runs when the list is loaded and hourly while the server is awake.
 const { createRecipeSiteClient, RecipeSiteError } = require("./recipe-site");
 const { today } = require("./time");
+const { createConnections, forEachUser } = require("./connections");
 
 const HOUR = 60 * 60 * 1000;
 
@@ -30,25 +31,37 @@ async function clearCheckedBeforeToday({ recipeSite, dayStart, items }) {
   return removed;
 }
 
-// Like the Brightspace and Garmin syncs, the recipe site key belongs to the
-// hub's only user, whose time zone decides when the day ends.
+// Hourly, for everyone with a recipe site saved: each person's own list, with the
+// day ending at midnight in their own time zone. recipeSite (tests): one client for all.
 function startGroceryClearScheduler({
   database,
-  recipeSite = createRecipeSiteClient(),
+  connections = createConnections({ database }),
+  recipeSite = null,
   intervalMs = HOUR,
   logger = console,
-  now = () => new Date()
+  now = () => new Date(),
+  pauseMs
 } = {}) {
-  if (!recipeSite.configured) return null;
+  const siteFor = recipeSite
+    ? async () => recipeSite
+    : connections.perUser("recipe_site", (connection) => createRecipeSiteClient({ baseUrl: connection.config.url, apiKey: connection.secret }));
   let running = false;
   const run = async () => {
     if (running) return;
     running = true;
     try {
-      const { rows } = await database.query("SELECT id, time_zone FROM users ORDER BY id LIMIT 2");
-      if (rows.length !== 1) return;
-      const removed = await clearCheckedBeforeToday({ recipeSite, dayStart: today(rows[0].time_zone, now()).start });
-      if (removed) logger.info(`Grocery list: cleared ${removed} item(s) checked before today.`);
+      const users = recipeSite
+        ? (await database.query("SELECT id::text AS id, time_zone FROM users WHERE disabled_at IS NULL ORDER BY id")).rows
+        : await connections.usersWith("recipe_site", ["cooking.grocery"]);
+      const results = await forEachUser(users, async (user) => {
+        const site = await siteFor(user.id);
+        if (!site?.configured) return 0;
+        return clearCheckedBeforeToday({ recipeSite: site, dayStart: today(user.time_zone, now()).start });
+      }, { pauseMs });
+      for (const { user, result, error } of results) {
+        if (error) logger.error(`Grocery end-of-day clear failed for user ${user.id}:`, error.message);
+        else if (result) logger.info(`Grocery list: cleared ${result} item(s) checked before today for user ${user.id}.`);
+      }
     } catch (error) {
       logger.error("Grocery end-of-day clear failed:", error.message);
     } finally {
@@ -58,7 +71,7 @@ function startGroceryClearScheduler({
   void run();
   const timer = setInterval(run, intervalMs);
   timer.unref();
-  return { stop: () => clearInterval(timer) };
+  return { stop: () => clearInterval(timer), run };
 }
 
 module.exports = { checkedBefore, clearCheckedBeforeToday, startGroceryClearScheduler };

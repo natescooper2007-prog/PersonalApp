@@ -3,6 +3,8 @@
 // Claude isn't set up), the editor saves changes with PATCH (re-checked against the
 // stored snapshot), and POST /resumes/:id/pdf makes and stores the one-page PDF.
 const { PortfolioError, loadPortfolio } = require("../../core/portfolio");
+const { ClaudeLimitError, useClaude } = require("../../core/claude-usage");
+const { createConnections } = require("../../core/connections");
 const { PickError, allContent, contentFromPick, createResumePicker, normalizeContent } = require("../../core/resume-pick");
 const { measure, pdfText, renderPdf, resumeBlocks, trimSuggestions } = require("../../core/resume-pdf");
 
@@ -18,10 +20,18 @@ function idParam(value, label = "Resume") {
   return text;
 }
 
-function registerResumeRoutes(router, { database, route, picker = createResumePicker(), portfolioLoader = loadPortfolio }) {
-  async function load() {
+// portfolioLoader (tests): replaces loading each person's portfolio from their saved site.
+function registerResumeRoutes(router, { database, route, picker = createResumePicker(), portfolioLoader = null }) {
+  const connections = database ? createConnections({ database }) : null;
+  // The person's own portfolio site (Settings → Connections), or the sample until they add one.
+  async function portfolioFor(req) {
+    if (portfolioLoader) return portfolioLoader();
+    const connection = connections ? await connections.get(req.user.id, "portfolio") : null;
+    return loadPortfolio(connection ? { url: connection.config.url, apiKey: connection.secret || "" } : {});
+  }
+  async function load(req) {
     try {
-      return await portfolioLoader();
+      return await portfolioFor(req);
     } catch (error) {
       if (error instanceof PortfolioError) throw httpError(error.status, error.message, { problems: error.problems });
       throw error;
@@ -95,7 +105,7 @@ function registerResumeRoutes(router, { database, route, picker = createResumePi
     let problems = [];
     let error = null;
     try {
-      portfolio = await portfolioLoader();
+      portfolio = await portfolioFor(req);
     } catch (failure) {
       if (!(failure instanceof PortfolioError)) throw failure;
       error = failure.message;
@@ -135,7 +145,7 @@ function registerResumeRoutes(router, { database, route, picker = createResumePi
     if (!jobDescription) throw httpError(400, "Paste the job description first.");
     const count = await db.query("SELECT COUNT(*)::int AS n FROM work_resumes WHERE user_id = $1", [req.user.id]);
     if (count.rows[0].n >= MAX_RESUMES) throw httpError(400, `Up to ${MAX_RESUMES} resumes. Delete old ones first.`);
-    const { portfolio, source } = await load();
+    const { portfolio, source } = await load(req);
     const notes = [];
     let content;
     let pickedBy = "claude";
@@ -145,11 +155,12 @@ function registerResumeRoutes(router, { database, route, picker = createResumePi
       notes.push("Claude isn't set up on the server, so everything in your portfolio is included. Turn off what doesn't fit.");
     } else {
       try {
+        await useClaude(db, req.user.id, "resume");
         const result = contentFromPick(portfolio, await picker({ portfolio, jobDescription }));
         content = result.content;
         notes.push(...result.notes);
       } catch (error) {
-        if (!(error instanceof PickError)) throw error;
+        if (!(error instanceof PickError) && !(error instanceof ClaudeLimitError)) throw error;
         content = allContent(portfolio);
         pickedBy = "all";
         notes.push(`${error.message} Everything in your portfolio is included instead; turn off what doesn't fit, or try again.`);

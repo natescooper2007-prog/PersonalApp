@@ -307,6 +307,5 @@ test("follow-ups due today or overdue, for this user only", async (t) => {
   assert.deepEqual((await call("GET", "/follow-ups")).body.followUps, []);
   assert.equal((await call("GET", `/contacts/${byName["Ann Lee"].id}`)).status, 404);
   assert.equal((await call("PATCH", `/contacts/${byName["Ann Lee"].id}`, { name: "Mine" })).status, 404);
-  // The sheet is the only user's: with two users, syncing stops.
-  assert.equal((await call("POST", "/sync")).status, 409);
+  // Each person syncs their own sheet (Settings → Connections); see test/multi-user.test.js.
 });

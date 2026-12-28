@@ -1,4 +1,4 @@
-// The "More" tab: links to every section with placement "more".
+// The "More" tab: every section that is on for you but not in your bottom bar.
 import { icon } from "./icons.js";
 import { el } from "./ui.js";
 

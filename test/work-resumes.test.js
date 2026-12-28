@@ -83,7 +83,7 @@ test("portfolio API: Bearer key, refused key, non-JSON and the size cap", async 
   await assert.rejects(loadPortfolio({ url: "https://p.example.com", apiKey: "bad", fetchImpl: reply("{}", { status: 401 }) }), /refused the key/);
   await assert.rejects(loadPortfolio({ url: "https://p.example.com", apiKey: "k", fetchImpl: reply("<html>") }), /didn't send JSON/);
   await assert.rejects(loadPortfolio({ url: "https://p.example.com", apiKey: "k", fetchImpl: reply("x".repeat(1024 * 1024 + 1)) }), /over 1 MB/);
-  await assert.rejects(loadPortfolio({ url: "https://p.example.com", apiKey: "", fetchImpl: reply("{}") }), /PORTFOLIO_API_KEY isn't/);
+  await assert.rejects(loadPortfolio({ url: "https://p.example.com", apiKey: "", fetchImpl: reply("{}") }), /address but no key/);
   const wrong = await loadPortfolio({ url: "https://p.example.com", apiKey: "k", fetchImpl: reply(JSON.stringify({ version: 1, profile: {} })) }).catch((e) => e);
   assert.equal(wrong.status, 422);
   assert.ok(wrong.problems.length > 0);

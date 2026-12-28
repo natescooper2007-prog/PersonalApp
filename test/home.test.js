@@ -87,7 +87,9 @@ test("todos can be created, moved to get done, and completed", async (t) => {
         return { rowCount: 1 };
       }
       if (sql.includes("UPDATE todos SET")) {
-        const [id, userId, list] = values;
+        // $3 is "Ideas is on" (true here: no feature lookup in this router-only test).
+        const [id, userId, ideasOn, list] = values;
+        assert.equal(ideasOn, true);
         const row = todos.get(id);
         if (!row || row.userId !== userId) return { rows: [] };
         row.list = list;

@@ -6,9 +6,9 @@ const TIMEOUT_MS = 20000;
 const RECIPE_CACHE_MS = 10 * 60 * 1000;
 
 const MESSAGES = {
-  not_configured: "The recipe site is not set up. Add RECIPE_SITE_URL and RECIPE_SITE_API_KEY to the server environment.",
-  key_invalid: "Recipe site key invalid or revoked. Create a new key (read and write) on the site's API keys page and update RECIPE_SITE_API_KEY.",
-  scope: "The recipe site key is read-only. Create a read-and-write key on the site's API keys page and update RECIPE_SITE_API_KEY.",
+  not_configured: "The recipe site isn't connected. Save its address and API key in Settings → Connections.",
+  key_invalid: "Recipe site key invalid or revoked. Create a new key (read and write) on the site's API keys page and save it in Settings → Connections.",
+  scope: "The recipe site key is read-only. Create a read-and-write key on the site's API keys page and save it in Settings → Connections.",
   unavailable: "The recipe site is unavailable right now. Try again in a moment."
 };
 
@@ -28,8 +28,8 @@ function safeSiteMessage(value) {
 }
 
 function createRecipeSiteClient({
-  baseUrl = process.env.RECIPE_SITE_URL,
-  apiKey = process.env.RECIPE_SITE_API_KEY,
+  baseUrl,
+  apiKey,
   fetchImpl = globalThis.fetch,
   now = Date.now,
   timeoutMs = TIMEOUT_MS

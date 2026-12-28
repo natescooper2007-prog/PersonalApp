@@ -1,5 +1,5 @@
 {
-  "_comment": "Reviewed spellings in the wiki's Data:Limited.json that don't match a dragon name in Data:Dragons.json. Only names listed here are mapped; any other mismatch is reported by the import, never guessed.",
+  "_comment": "Reviewed spellings in the wiki's Data:Limited.json and Data:BreedingOdds.json that don't match a dragon name in Data:Dragons.json. Only names listed here are mapped; any other mismatch is reported by the import, never guessed.",
   "names": {
     "First Snowflake": "Snowflake 1",
     "Second Snowflake": "Snowflake 2",
@@ -9,7 +9,11 @@
     "Sixth Snowflake": "Snowflake 6",
     "Seventh Snowflake": "Snowflake 7",
     "Icearade": "Icecarade",
-    "Saccahrine": "Saccharine"
+    "Saccahrine": "Saccharine",
+    "Dracomancy I": "Dracomancy 1",
+    "Dracomancy II": "Dracomancy 2",
+    "Dracomancy III": "Dracomancy 3",
+    "Dracomancy IV": "Dracomancy 4"
   },
   "_comment_sheet": "Checklist sheet (DRAGONVALE_SHEET_ID): \"sheet\" maps a name in the sheet's Name column to a dragon name (reviewed only); \"sheetIgnore\" lists checkbox rows that are items, not dragons, so they are neither written nor reported. Any other name that matches no dragon is reported and left alone.",
   "sheet": {},

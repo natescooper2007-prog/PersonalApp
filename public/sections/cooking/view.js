@@ -22,7 +22,13 @@ function loadStylesheet() {
 
 export async function render(root, ctx) {
   await loadStylesheet();
+  // Groceries (the list and/or the Sometimes lists) and the board are separate features.
+  const has = ctx.has || (() => true);
+  const modes = MODES.filter(([value]) => value === "board"
+    ? has("cooking.board")
+    : has("cooking.grocery") || has("cooking.sometimes"));
   let mode = sessionStorage.getItem(MODE_KEY) === "board" ? "board" : "grocery";
+  if (!modes.some(([value]) => value === mode)) mode = modes[0]?.[0] || "none";
   let cleanup = null;
 
   const content = el("div", { class: "ck-content" });
@@ -30,7 +36,8 @@ export async function render(root, ctx) {
 
   function show() {
     cleanup?.();
-    tabs.replaceChildren(...MODES.map(([value, label]) => el("button", {
+    tabs.hidden = modes.length < 2;
+    tabs.replaceChildren(...modes.map(([value, label]) => el("button", {
       type: "button",
       role: "tab",
       class: `segmented-tab${mode === value ? " active" : ""}`,
@@ -43,6 +50,11 @@ export async function render(root, ctx) {
       }
     }, label)));
     content.replaceChildren();
+    if (mode === "none") {
+      content.append(el("p", { class: "card muted" }, "No Cooking features are on for your account."));
+      cleanup = null;
+      return;
+    }
     cleanup = mode === "board" ? renderBoard(content, ctx) : renderGrocery(content, ctx);
   }
 

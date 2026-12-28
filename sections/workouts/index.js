@@ -1,12 +1,4 @@
-// Workouts section: server-side module. See SPEC.md and core/sections.js.
+// The workouts section's router. Its title, icon, pages and parts are in core/features.js.
 const { createRouter } = require("./routes");
 
-module.exports = {
-  id: "workouts",
-  title: "Workouts",
-  icon: "workouts",
-  placement: "tab",
-  // Has its own sub-pages: /workouts/log (new workout) and /workouts/log/<id> (edit).
-  subpages: true,
-  createRouter
-};
+module.exports = { createRouter };

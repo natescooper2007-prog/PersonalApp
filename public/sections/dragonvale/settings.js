@@ -140,7 +140,7 @@ function createSheetCard(api, toast) {
     if (!info) return setChildren(node, title, loading());
     const intro = el("p", { class: "muted dv-hint" }, "Ticks column A (“1”) of your DragonVale Event Checklist for every dragon you own and unticks the rest, on every tab a dragon appears. Nothing else in the sheet changes.");
     if (!info.configured) {
-      return setChildren(node, title, intro, el("p", { class: "dv-hint" }, "Not set up: add DRAGONVALE_SHEET_ID to the server's settings."));
+      return setChildren(node, title, intro, el("p", { class: "dv-hint" }, "Not connected. ", el("a", { href: "/settings/connections" }, "Add your checklist sheet in Settings → Connections"), "."));
     }
     const last = info.lastResult;
     const status = info.confirmedAt
@@ -164,14 +164,15 @@ function createSheetCard(api, toast) {
   return node;
 }
 
-export async function render(root, { api, setTitle, setBack }) {
+export async function render(root, { api, setTitle, setBack, has = () => true }) {
   setTitle("Event & settings");
   setBack(BASE, "Back to DragonVale");
   const toast = createToast();
   const page = el("div", { class: "dv-page dv-settings" }, loading());
   root.append(page, toast.node);
   const state = { data: null, busy: false, refreshing: false };
-  const sheetCard = createSheetCard(api, toast);
+  // The checklist sheet is its own feature: no card (and no sheet calls) while it's off.
+  const sheetCard = has("dragonvale.checklist") ? createSheetCard(api, toast) : null;
 
   async function load() {
     try {

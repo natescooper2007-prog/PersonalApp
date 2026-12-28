@@ -75,7 +75,7 @@ export async function render(root, { api, setTitle, setBack, navigate }) {
     }
     return el("p", { class: `card wk-hint${portfolio.source === "sample" ? " wk-warn" : " muted"}` },
       portfolio.source === "sample"
-        ? "Using the sample portfolio in data/portfolio-sample.json until PORTFOLIO_API_URL is set. Its content is made up."
+        ? "Using a made-up sample portfolio until you add your portfolio site in Settings → Connections."
         : `Using your portfolio (${portfolio.counts.experience} experience, ${portfolio.counts.projects} projects, ${portfolio.counts.skills} skills).`,
       claude ? null : " Claude isn't set up on the server, so everything is included for you to trim.");
   }

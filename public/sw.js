@@ -19,6 +19,8 @@ const PRECACHE = [
   "/js/register-sw.js",
   "/js/section-registry.js",
   "/js/login.js",
+  "/js/join.js",
+  "/js/time-zones.js",
   "/js/offline.js",
   "/icons/icon-192.png",
   "/icons/icon-512.png",

@@ -1,7 +1,8 @@
-// Login sessions, adapted from Nate's Kitchen (scripts/account-auth.js) without signup
-// or approval: accounts are created with `npm run user:create`.
+// Login sessions, adapted from Nate's Kitchen (scripts/account-auth.js). There is no
+// public sign-up: accounts come from an owner's invite (/join) or `npm run user:create`.
 const crypto = require("node:crypto");
 const bcrypt = require("bcryptjs");
+const { createRateLimiter } = require("./rate-limit");
 
 const COOKIE_NAME = "hub_session";
 const SESSION_DURATION_SECONDS = 30 * 24 * 60 * 60;
@@ -74,7 +75,7 @@ function createAuth({
   if (!store) throw new Error("A user store is required.");
   const configured = typeof sessionSecret === "string" &&
     Buffer.byteLength(sessionSecret) >= 32;
-  const loginAttempts = new Map();
+  const loginLimit = createRateLimiter({ max: maxAttempts, windowMs, now });
 
   function sign(token) {
     return crypto.createHmac("sha256", sessionSecret).update(token).digest("base64url");
@@ -106,17 +107,15 @@ function createAuth({
     return req.ip || req.socket.remoteAddress || "unknown";
   }
 
-  function checkRateLimit(req) {
-    const key = clientKey(req);
-    const currentTime = now();
-    for (const [entryKey, record] of loginAttempts) {
-      if (record.startedAt + windowMs <= currentTime) loginAttempts.delete(entryKey);
-    }
-    const record = loginAttempts.get(key);
-    if (record && record.count >= maxAttempts) return false;
-    if (!record) loginAttempts.set(key, { count: 1, startedAt: currentTime });
-    else record.count += 1;
-    return true;
+  // A new session for userId: stores its hash and sets the cookie.
+  async function startSession(res, userId) {
+    const token = crypto.randomBytes(32).toString("base64url");
+    await store.createSession({
+      tokenHash: sha256(token),
+      userId,
+      expiresAt: new Date(now() + SESSION_DURATION_SECONDS * 1000)
+    });
+    res.setHeader("Set-Cookie", cookieHeader(token));
   }
 
   async function loadUser(req, _res, next) {
@@ -152,7 +151,7 @@ function createAuth({
         error: "Login is unavailable: set SESSION_SECRET to a private value of at least 32 characters."
       });
     }
-    if (!checkRateLimit(req)) {
+    if (!loginLimit.take(clientKey(req))) {
       return res.status(429).json({ error: "Too many login attempts. Try again in 15 minutes." });
     }
     const username = typeof req.body?.username === "string"
@@ -171,14 +170,11 @@ function createAuth({
       if (!user || !matches) {
         return res.status(401).json({ error: "Wrong username or password." });
       }
-      loginAttempts.delete(clientKey(req));
-      const token = crypto.randomBytes(32).toString("base64url");
-      await store.createSession({
-        tokenHash: sha256(token),
-        userId: user.id,
-        expiresAt: new Date(now() + SESSION_DURATION_SECONDS * 1000)
-      });
-      res.setHeader("Set-Cookie", cookieHeader(token));
+      if (user.disabled_at) {
+        return res.status(403).json({ error: "This account is disabled. Ask the hub's owner." });
+      }
+      loginLimit.reset(clientKey(req));
+      await startSession(res, user.id);
       return res.json({ user: publicUser(user) });
     } catch (error) {
       return next(error);
@@ -196,11 +192,25 @@ function createAuth({
     return res.status(204).end();
   }
 
-  return { configured, loadUser, requireUser, requireUserPage, login, logout };
+  // For owner-only routes (Admin): 404, so the routes don't advertise themselves.
+  function requireOwner(req, res, next) {
+    if (req.user?.role !== "owner") return res.status(404).json({ error: "Not found." });
+    return next();
+  }
+
+  // SHA-256 of this request's session token (to keep this device logged in), or null.
+  function currentTokenHash(req) {
+    const token = sessionToken(req);
+    return token ? sha256(token) : null;
+  }
+
+  return { configured, clientKey, currentTokenHash, loadUser, requireUser, requireUserPage, requireOwner, login, logout, startSession, clearCookie: (res) => res.setHeader("Set-Cookie", cookieHeader("")) };
 }
 
 module.exports = {
   COOKIE_NAME,
+  USERNAME_PATTERN,
+  sha256,
   createAuth,
   hashPassword,
   passwordDigest,

@@ -3,6 +3,7 @@
 import { el } from "../../js/ui.js";
 import { icon } from "../../js/icons.js";
 import { API, BASE, traitPicker } from "./common.js";
+import { approx, pairRow } from "./odds.js";
 
 export const STATUS_TEXT = {
   ready: "Ready to breed",
@@ -12,6 +13,22 @@ export const STATUS_TEXT = {
 };
 
 export const statusPill = (status) => el("span", { class: `dv-status dv-status-${status}` }, STATUS_TEXT[status]);
+
+// The card's odds: the pair to use (and others) with chances, and the best possible
+// pair when it beats yours. card.odds from core/dragonvale-rift.js.
+export function riftOdds(api, card) {
+  const odds = card.odds;
+  if (!odds) return null;
+  const [best, ...others] = odds.pairs;
+  return el("div", { class: "dv-odds" },
+    best ? pairRow(api, best, { targetId: card.id, label: "Use from your Rift" }) : null,
+    !best && odds.percent ? el("p", { class: "dv-rift-line" }, el("strong", {}, "Chance once you have a pair: "), approx(odds.percent)) : null,
+    odds.bestPossible ? pairRow(api, odds.bestPossible, { targetId: card.id, label: "Best possible", need: odds.bestPossible.need, needWhere: " in your Rift" }) : null,
+    others.length
+      ? el("details", { class: "dv-odds-others" }, el("summary", {}, `Other options (${others.length})`),
+        others.map((pair) => pairRow(api, pair, { targetId: card.id })))
+      : null);
+}
 
 const dragonLinkText = (id, name) => el("a", { class: "dv-inline-link", href: `${BASE}/dragon/${id}` }, name);
 
@@ -26,6 +43,7 @@ export function riftRequirement(card) {
 // What to do next, by status.
 export function riftStatus(card) {
   if (card.status === "ready") {
+    if (card.odds?.pairs.length) return null;
     return el("div", { class: "dv-rift-status" },
       el("p", { class: "dv-rift-line" }, el("strong", {}, "Use from your Rift: "), card.use.join(" + ")));
   }

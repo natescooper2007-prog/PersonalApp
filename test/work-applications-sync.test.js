@@ -164,14 +164,14 @@ test("a failed sheet write changes nothing in the app, and the next sync adds ea
   assert.equal((await sync()).body.applications.length, 1);
 });
 
-test("the 10-minute timer reads the sheet for the only user", async (t) => {
-  const { database, sheets, type, call } = await setup(t);
+test("the 10-minute timer reads the sheet for each user", async (t) => {
+  const { database, sheets, type, call, user } = await setup(t);
   type(2, { Company: "Timer Co", Role: "Developer" });
   const logs = [];
   const scheduler = startApplicationsSheetScheduler({ database, sheets, logger: { info: (m) => logs.push(m), error: (m, e) => logs.push(`${m} ${e}`) } });
   t.after(() => scheduler.stop());
   await scheduler.run();
   assert.deepEqual((await call("GET", "/applications")).body.applications.map((a) => a.company), ["Timer Co"]);
-  assert.deepEqual(logs, ["Applications sheet sync: 1 added from the sheet."]);
+  assert.deepEqual(logs, [`Applications sheet sync: 1 added from the sheet for user ${user.id}.`]);
   assert.equal(startApplicationsSheetScheduler({ database, sheets: { configured: false } }), null);
 });

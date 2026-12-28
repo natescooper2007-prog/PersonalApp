@@ -11,6 +11,7 @@ const {
 const { isValidDate } = require("../../core/work-contacts");
 const { PostingError, fetchPosting } = require("../../core/job-posting");
 const { ExtractError, createJobExtractor } = require("../../core/job-extract");
+const { ClaudeLimitError, useClaude } = require("../../core/claude-usage");
 const { recordMirrorFailure } = require("../../core/work-applications-sheet");
 const { pendingSyncs, queueApplicationsSync } = require("../../core/work-applications-sync");
 
@@ -92,14 +93,14 @@ const APP_COLUMNS = `a.id::text AS id, a.company, a.role, a.posting_url, a.locat
   to_char(a.applied_on, 'YYYY-MM-DD') AS applied_on, a.salary, a.notes, a.last_activity_at, a.status_changed_at, a.created_at, a.in_sheet`;
 
 function registerApplicationRoutes(router, {
-  database, sheets, route, extractor = createJobExtractor(), postingFetcher = fetchPosting
+  database, route, extractor = createJobExtractor(), postingFetcher = fetchPosting
 }) {
   // Two-way sync with the sheet's Applications tab, one at a time per user (shared with the timer).
   const running = new Set();
   function queueMirror(req) {
-    if (!sheets.configured) return Promise.resolve(null);
+    if (!req.sheets.configured) return Promise.resolve(null);
     const job = queueApplicationsSync(
-      { database, sheets, userId: String(req.user.id), timeZone: req.user.time_zone, today: req.today().date },
+      { database, sheets: req.sheets, userId: String(req.user.id), timeZone: req.user.time_zone, today: req.today().date },
       recordMirrorFailure
     );
     running.add(job);
@@ -188,12 +189,12 @@ function registerApplicationRoutes(router, {
       companies: [...new Set(list.map((app) => app.company))].sort((a, b) => a.localeCompare(b)),
       settings: prefs,
       mirror: {
-        configured: sheets.configured,
+        configured: req.sheets.configured,
         lastSyncAt: sync.rows[0]?.apps_last_sync_at || null,
         lastError: sync.rows[0]?.apps_last_error || null,
         notes: sync.rows[0]?.apps_notes || [],
         // Read the sheet again when the page opens if the last read is over 2 minutes old.
-        stale: sheets.configured && (!sync.rows[0]?.apps_last_read_at || Date.now() - new Date(sync.rows[0].apps_last_read_at).getTime() > READ_AFTER_MS)
+        stale: req.sheets.configured && (!sync.rows[0]?.apps_last_read_at || Date.now() - new Date(sync.rows[0].apps_last_read_at).getTime() > READ_AFTER_MS)
       },
       quickAdd: { claude: Boolean(extractor) }
     };
@@ -288,7 +289,7 @@ function registerApplicationRoutes(router, {
   }));
 
   router.post("/applications/sync", route(async (req, res, db) => {
-    if (!sheets.configured) throw httpError(503, "The Google Sheet isn't configured on the server.");
+    if (!req.sheets.configured) throw httpError(503, "Your Google Sheet isn't connected. Save its link in Settings → Connections.");
     await queueMirror(req);
     const payload = await listPayload(db, req);
     if (payload.mirror.lastError) return res.status(502).json({ error: payload.mirror.lastError });
@@ -296,7 +297,7 @@ function registerApplicationRoutes(router, {
   }));
 
   // { url } or { text } -> a draft to review. Nothing is saved.
-  router.post("/applications/extract", route(async (req, res) => {
+  router.post("/applications/extract", route(async (req, res, db) => {
     const rawUrl = typeof req.body?.url === "string" ? req.body.url.trim() : "";
     const pasted = typeof req.body?.text === "string" ? req.body.text.replace(/\r\n/g, "\n").trim().slice(0, 50000) : "";
     if (!rawUrl && !pasted) throw httpError(400, "Paste a posting link or the job description.");
@@ -332,13 +333,14 @@ function registerApplicationRoutes(router, {
       if (!extractor) notes.push("Claude isn't set up on the server, so only what the page itself lists was filled in.");
       else {
         try {
+          await useClaude(db, req.user.id, "job_extract");
           const found = await extractor({ text: pageText, pageTitle });
           for (const key of missing) {
             if (found[key]) { draft[key] = found[key]; filledBy[key] = "claude"; }
           }
         } catch (error) {
-          if (!(error instanceof ExtractError)) throw error;
-          notes.push(error.message);
+          if (!(error instanceof ExtractError) && !(error instanceof ClaudeLimitError)) throw error;
+          notes.push(error instanceof ClaudeLimitError ? `${error.message} Only what the page itself lists was filled in.` : error.message);
         }
       }
     }

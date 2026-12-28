@@ -7,6 +7,7 @@ const express = require("express");
 const { addDays } = require("../../core/time");
 const { withTransaction } = require("../../core/courses");
 const { createSheetsClient } = require("../../core/google-sheets");
+const { createConnections } = require("../../core/connections");
 const { KIND_KEYS, STAGES, STAGE_KEYS, isValidDate, parseTags } = require("../../core/work-contacts");
 const { WorkSyncError, lockContacts, recordFailure, setupPreview, setupSheet, syncContacts } = require("../../core/work-sync");
 const { registerApplicationRoutes } = require("./applications-routes");
@@ -145,16 +146,34 @@ function contactJson(row, today) {
 }
 
 // extractor / postingFetcher (tests): stand-ins for Claude and the page fetch in Quick add.
-function createRouter({ database, sheets = createSheetsClient(), extractor, postingFetcher, accountCrypto, picker, portfolioLoader } = {}) {
+// sheets (tests): one sheet client for everyone instead of each person's saved sheet.
+function createRouter({
+  database, sheets = null, connections = database ? createConnections({ database }) : null,
+  extractor, postingFetcher, accountCrypto, picker, portfolioLoader
+} = {}) {
   const router = express.Router();
   const queues = new Map(); // userId -> promise of the running/queued sync
+  const unconfigured = createSheetsClient({ spreadsheetId: "" });
+  const savedSheets = connections
+    ? connections.perUser("work_sheet", (connection) => createSheetsClient({ spreadsheetId: connection.config.sheetId, tabs: connection.config.tabs }))
+    : async () => null;
+  // The person's own Work sheet (Settings → Connections), or an unconfigured client.
+  const sheetsFor = async (userId) => sheets || await savedSheets(userId) || unconfigured;
+  router.use(async (req, _res, next) => {
+    try {
+      req.sheets = await sheetsFor(req.user.id);
+      next();
+    } catch (error) {
+      next(error);
+    }
+  });
 
   // One sync at a time per user; failures are recorded, not thrown.
   function queueSync(userId, today, run = syncContacts) {
     const previous = queues.get(userId) || Promise.resolve();
     const next = previous.catch(() => {}).then(async () => {
       try {
-        return { ok: true, summary: await run({ database, sheets, userId, today }) };
+        return { ok: true, summary: await run({ database, sheets: await sheetsFor(userId), userId, today }) };
       } catch (error) {
         await recordFailure(database, userId, error);
         return { ok: false, error };
@@ -169,7 +188,7 @@ function createRouter({ database, sheets = createSheetsClient(), extractor, post
 
   // After a change: write it to the sheet in the background (once the sheet is set up).
   async function pushSoon(db, req) {
-    if (!sheets.configured) return;
+    if (!req.sheets.configured) return;
     const { rows } = await db.query("SELECT set_up_at FROM work_sheet_state WHERE user_id = $1", [req.user.id]);
     if (rows[0]?.set_up_at) queueSync(String(req.user.id), req.today().date);
   }
@@ -182,13 +201,13 @@ function createRouter({ database, sheets = createSheetsClient(), extractor, post
     const state = rows[0] || {};
     const lastSync = state.last_sync_at ? new Date(state.last_sync_at) : null;
     return {
-      configured: sheets.configured,
+      configured: req.sheets.configured,
       setUp: Boolean(state.set_up_at),
       lastSyncAt: state.last_sync_at || null,
       lastOkAt: state.last_ok_at || null,
       lastError: state.last_error || null,
       syncing: queues.has(String(req.user.id)),
-      stale: sheets.configured && Boolean(state.set_up_at) && (!lastSync || req.now() - lastSync > STALE_MS),
+      stale: req.sheets.configured && Boolean(state.set_up_at) && (!lastSync || req.now() - lastSync > STALE_MS),
       sheetGid: state.sheet_gid ?? null,
       companies: state.companies || []
     };
@@ -225,7 +244,7 @@ function createRouter({ database, sheets = createSheetsClient(), extractor, post
       companies,
       tags,
       companySuggestions: [...new Set([...companies, ...suggestions])].sort((a, b) => a.localeCompare(b)),
-      sync: { ...state, sheetUrl: sheets.configured && sheetGid !== null ? sheets.rowUrl(sheetGid, 1) : null }
+      sync: { ...state, sheetUrl: req.sheets.configured && sheetGid !== null ? req.sheets.rowUrl(sheetGid, 1) : null }
     };
   }
 
@@ -259,7 +278,7 @@ function createRouter({ database, sheets = createSheetsClient(), extractor, post
       today,
       contact: contactJson(contact, today),
       interactions: interactions.rows.map((row) => ({ id: row.id, date: row.happened_on, kind: row.kind, note: row.note })),
-      sheetRowUrl: sheets.configured && sheetGid !== null && contact.sheet_row && contact.in_sheet ? sheets.rowUrl(sheetGid, contact.sheet_row) : null,
+      sheetRowUrl: req.sheets.configured && sheetGid !== null && contact.sheet_row && contact.in_sheet ? req.sheets.rowUrl(sheetGid, contact.sheet_row) : null,
       companySuggestions: suggestions,
       applications: applications.rows.map((row) => ({ ...row, statusLabel: statusLabel(row.status) })),
       workNotes,
@@ -309,19 +328,19 @@ function createRouter({ database, sheets = createSheetsClient(), extractor, post
   // ---- Sheet setup and sync ----
 
   router.get("/setup", route(async (req, res) => {
-    if (!sheets.configured) throw httpError(503, "The Google Sheet isn't configured on the server.");
-    res.json(await setupPreview({ sheets }));
+    if (!req.sheets.configured) throw httpError(503, "Your Google Sheet isn't connected. Save its link in Settings → Connections.");
+    res.json(await setupPreview({ sheets: req.sheets }));
   }));
 
   router.post("/setup", route(async (req, res, db) => {
-    if (!sheets.configured) throw httpError(503, "The Google Sheet isn't configured on the server.");
+    if (!req.sheets.configured) throw httpError(503, "Your Google Sheet isn't connected. Save its link in Settings → Connections.");
     const result = await queueSync(String(req.user.id), req.today().date, setupSheet);
     if (!result.ok) throw result.error;
     res.json({ summary: result.summary, ...(await contactsPayload(db, req)) });
   }));
 
   router.post("/sync", route(async (req, res, db) => {
-    if (!sheets.configured) throw httpError(503, "The Google Sheet isn't configured on the server.");
+    if (!req.sheets.configured) throw httpError(503, "Your Google Sheet isn't connected. Save its link in Settings → Connections.");
     const result = await queueSync(String(req.user.id), req.today().date);
     if (!result.ok) throw result.error;
     res.json({ summary: result.summary, ...(await contactsPayload(db, req)) });
@@ -488,9 +507,9 @@ function createRouter({ database, sheets = createSheetsClient(), extractor, post
   }));
 
   const applications = registerApplicationRoutes(router, {
-    database, sheets, route, ...(extractor !== undefined && { extractor }), ...(postingFetcher && { postingFetcher })
+    database, route, ...(extractor !== undefined && { extractor }), ...(postingFetcher && { postingFetcher })
   });
-  registerAccountRoutes(router, { database, sheets, route, ...(accountCrypto !== undefined && { accountCrypto }) });
+  registerAccountRoutes(router, { database, route, ...(accountCrypto !== undefined && { accountCrypto }) });
   const notes = registerNoteRoutes(router, { route });
   registerResumeRoutes(router, { database, route, ...(picker !== undefined && { picker }), ...(portfolioLoader && { portfolioLoader }) });
 

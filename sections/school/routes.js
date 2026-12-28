@@ -32,6 +32,7 @@ const {
   summarizeActions,
   withTransaction
 } = require("../../core/courses");
+const { useClaude } = require("../../core/claude-usage");
 const { createCourseReviewer } = require("../../core/course-review");
 
 const DEADLINE_TYPES = new Set(["midterm", "lab", "assignment", "other"]);
@@ -571,7 +572,9 @@ function createRouter({
     try {
       const db = requireDatabase(database);
       let calendarWarning;
-      if (googleCalendar.isConfigured()) {
+      // The course list is School's own; Google classes are added only with Google Calendar on.
+      const calendarOn = !req.features || (await req.features()).on.has("school.calendar");
+      if (calendarOn && googleCalendar.isConfigured()) {
         try {
           await googleCalendar.discoverCourses(
             req.user.id,
@@ -614,6 +617,7 @@ function createRouter({
 
         const courseRows = (await loadCourseRows(db, req.user.id)).filter((row) => row.active);
         const text = await pdfTextExtractor(req.body);
+        await useClaude(db, req.user.id, "syllabus");
         const extracted = await syllabusExtractor({
           text,
           currentDate: req.today().date,

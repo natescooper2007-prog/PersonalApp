@@ -16,7 +16,7 @@ class SheetsError extends Error {
 }
 
 const MESSAGES = {
-  not_configured: "The Google Sheet isn't set up: GOOGLE_SERVICE_ACCOUNT_JSON_BASE64 and GOOGLE_SHEET_ID are needed.",
+  not_configured: "Your Google Sheet isn't connected. Save its link in Settings → Connections (the server also needs GOOGLE_SERVICE_ACCOUNT_JSON_BASE64).",
   bad_key: "The service account key in GOOGLE_SERVICE_ACCOUNT_JSON_BASE64 can't be read.",
   forbidden: "Google refused access. Share the sheet with the service account as Editor.",
   not_found: "Google couldn't find the sheet or tab.",
@@ -60,9 +60,11 @@ function readCredentials(base64) {
   }
 }
 
+// spreadsheetId: one person's sheet (from their connection); tabs: their tab names.
 function createSheetsClient({
   credentialsBase64 = process.env.GOOGLE_SERVICE_ACCOUNT_JSON_BASE64,
-  spreadsheetId = process.env.GOOGLE_SHEET_ID,
+  spreadsheetId = "",
+  tabs = {},
   googleApi = google
 } = {}) {
   const configured = Boolean(credentialsBase64 && spreadsheetId);
@@ -89,6 +91,7 @@ function createSheetsClient({
   return {
     configured,
     spreadsheetId: configured ? spreadsheetId : null,
+    tabs: tabs || {},
 
     // -> { sheetId, title, rowCount, columnCount } or null
     async getTab(title) {
@@ -264,4 +267,13 @@ function createSheetsClient({
   };
 }
 
-module.exports = { SheetsError, columnLetter, createSheetsClient, quoteTab };
+// The hub's service account address (not secret): people share their sheets with it.
+function serviceAccountEmail(credentialsBase64 = process.env.GOOGLE_SERVICE_ACCOUNT_JSON_BASE64) {
+  try {
+    return credentialsBase64 ? readCredentials(credentialsBase64).client_email || null : null;
+  } catch {
+    return null;
+  }
+}
+
+module.exports = { SheetsError, columnLetter, createSheetsClient, quoteTab, serviceAccountEmail };

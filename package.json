@@ -10,6 +10,7 @@
     "start": "node server.js",
     "migrate": "node core/migrate.js",
     "user:create": "node scripts/create-user.js",
+    "feature:new": "node scripts/new-feature.js",
     "check:claude": "node scripts/check-claude.js",
     "sync:brightspace": "node scripts/sync-brightspace.js",
     "dv:import": "node scripts/dv-import.js",

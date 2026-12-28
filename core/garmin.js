@@ -23,7 +23,7 @@ const TYPES_TTL_MS = 48 * 60 * 60 * 1000;
 const MESSAGES = {
   key_invalid: "Garmin key invalid or expired.",
   unavailable: "Garmin is unavailable right now. Try again later.",
-  not_configured: "Garmin is not set up. Add GARMIN_API_KEY to the server environment."
+  not_configured: "Garmin isn't connected. Save your Garmin key in Settings → Connections."
 };
 
 class GarminError extends Error {
@@ -142,7 +142,7 @@ function jwtExpiryMs(token) {
 }
 
 function createGarminClient({
-  apiKey = process.env.GARMIN_API_KEY,
+  apiKey,
   fetchImpl = globalThis.fetch,
   now = Date.now,
   baseUrl = BASE_URL

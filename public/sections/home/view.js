@@ -274,10 +274,53 @@ export async function render(root, { session, api }) {
     );
   }
 
+  // Get started: one line per feature that's on but still needs its connection.
+  const setupCard = el("section", { class: "card home-setup", hidden: true });
+  async function renderSetup() {
+    let items = [];
+    try {
+      ({ items } = await api.get("/api/settings/setup"));
+    } catch {
+      return; // Optional on Home.
+    }
+    setupCard.hidden = items.length === 0;
+    setupCard.replaceChildren(
+      el("h2", { class: "home-setup-title" }, "Get started"),
+      el("ul", { class: "home-setup-list" }, items.map((item) => el("li", { class: "home-setup-row" },
+        el("a", { class: "home-setup-link", href: `/settings/connections#${item.kind}` },
+          el("span", {}, item.text),
+          el("span", { class: "muted home-setup-for" }, item.for)),
+        el("button", {
+          type: "button",
+          class: "button button-secondary home-setup-later",
+          "aria-label": `Not now: ${item.text}`,
+          onclick: async () => {
+            try {
+              await api.post(`/api/settings/setup/${encodeURIComponent(item.kind)}/dismiss`);
+              await renderSetup();
+            } catch {
+              // Leave it showing.
+            }
+          }
+        }, "Not now")))));
+  }
+
   renderLists();
-  await Promise.all([renderSchoolDeadlines(), renderFollowUps(), renderJobDates(), remindersLoaded]);
-  root.append(
+  // Home shows School and Work cards only for people who have those features on.
+  const on = new Set(session.features || []);
+  const showSchool = on.has("school");
+  const showFollowUps = on.has("work.contacts");
+  const showJobDates = on.has("work.applications");
+  await Promise.all([
+    renderSetup(),
+    showSchool ? renderSchoolDeadlines() : null,
+    showFollowUps ? renderFollowUps() : null,
+    showJobDates ? renderJobDates() : null,
+    remindersLoaded
+  ]);
+  root.append(...[
     el("p", { class: "section-heading" }, formatLocalDate(session.today.date)),
+    setupCard,
     el("h2", { class: "section-heading" }, "Every day"),
     listCard,
     addForm({
@@ -292,11 +335,11 @@ export async function render(root, { session, api }) {
     reminders.node,
     el("h2", { class: "section-heading" }, "Things I want to get done"),
     todoCard,
-    followUps,
-    el("h2", { class: "section-heading" }, "School"),
-    el("p", { class: "muted home-school-caption" }, "Next 2 weeks"),
-    schoolCard,
-    jobDates
-  );
+    showFollowUps ? followUps : null,
+    showSchool ? el("h2", { class: "section-heading" }, "School") : null,
+    showSchool ? el("p", { class: "muted home-school-caption" }, "Next 2 weeks") : null,
+    showSchool ? schoolCard : null,
+    showJobDates ? jobDates : null
+  ].filter(Boolean)); // append() would turn null into the text "null".
   return () => reminders.dispose();
 }

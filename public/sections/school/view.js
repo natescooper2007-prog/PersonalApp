@@ -140,7 +140,11 @@ function groupLabel(dueDate, today) {
   return "Later";
 }
 
-export async function render(root, { api, session }) {
+export async function render(root, { api, session, has = () => true }) {
+  // Parts of School that are off for this person (Admin or Settings → Sections) aren't shown.
+  const tabs = [["upcoming", "Upcoming"], ["history", "History"],
+    ...(has("school.email") ? [["pending", "Pending"]] : []),
+    ...(has("school.calendar") ? [["schedule", "Schedule"]] : [])];
   let courses = [];
   let activeCourse = "";
   let mode = "upcoming";
@@ -329,8 +333,8 @@ export async function render(root, { api, session }) {
 
   function renderPage(deadlines) {
     root.replaceChildren();
-    const nav = el("div", { class: "school-tabs segmented-control", role: "tablist", "aria-label": "School views" },
-      [["upcoming", "Upcoming"], ["history", "History"], ["pending", "Pending"], ["schedule", "Schedule"]]
+    const nav = el("div", { class: `school-tabs segmented-control school-cols-${tabs.length}`, role: "tablist", "aria-label": "School views" },
+      tabs
         .map(([value, label]) => el("button", {
           type: "button",
           role: "tab",
@@ -363,7 +367,7 @@ export async function render(root, { api, session }) {
         }, editing === "new" ? "Close" : "+ Add")
       );
       content.append(controls);
-      content.append(el("button", {
+      if (has("school.syllabus")) content.append(el("button", {
         type: "button",
         class: "button button-secondary syllabus-toggle",
         "aria-expanded": syllabusOpen ? "true" : "false",

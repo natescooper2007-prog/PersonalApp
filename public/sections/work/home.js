@@ -10,7 +10,10 @@ function tile({ href, iconName, title, detail, urgent = false }) {
     el("span", { class: "wk-tile-detail" }, detail));
 }
 
-export async function render(root, { api }) {
+export async function render(root, { api, has = () => true }) {
+  // One tile per Work feature that's on for this person.
+  const contactsOn = has("work.contacts");
+  const appsOn = has("work.applications");
   const page = el("div", { class: "wk-page" }, loading());
   root.append(page);
   let data;
@@ -23,21 +26,21 @@ export async function render(root, { api }) {
   const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   const { sync } = data;
   setChildren(page,
-    sync.configured && !sync.setUp
+    contactsOn && sync.configured && !sync.setUp
       ? el("div", { class: "card wk-notice" },
         el("p", {}, "Connect your “Networking contacts” sheet to bring in your contacts."),
         el("a", { class: "button button-primary", href: `${BASE}/setup` }, "Set up the sheet"))
       : null,
-    !sync.configured ? el("p", { class: "card muted" }, "The Google Sheet isn't configured on the server, so contacts stay in the app only.") : null,
+    contactsOn && !sync.configured ? el("p", { class: "card muted" }, "No Google Sheet is connected, so contacts stay in the app only. You can add one in Settings → Connections.") : null,
     el("div", { class: "wk-tiles" },
-      tile({
+      contactsOn && tile({
         href: `${BASE}/contacts`,
         iconName: "people",
         title: "Networking",
         detail: [plural(data.contacts, "contact"), data.followUpsDue ? `${plural(data.followUpsDue, "follow-up")} due` : null].filter(Boolean).join(" · "),
         urgent: data.followUpsDue > 0
       }),
-      tile({
+      appsOn && tile({
         href: `${BASE}/applications`,
         iconName: "briefcase",
         title: "Applications",
@@ -45,10 +48,10 @@ export async function render(root, { api }) {
           data.applications.upcoming ? `${plural(data.applications.upcoming, "date")} this week` : null].filter(Boolean).join(" · "),
         urgent: data.applications.upcoming > 0
       }),
-      tile({ href: `${BASE}/notes`, iconName: "edit", title: "Notes", detail: data.notes ? `Main note and ${plural(data.notes, "person", "people")}` : "Questions to ask, people you met" }),
-      tile({ href: `${BASE}/resumes`, iconName: "note", title: "Make resume", detail: "One page, tailored to a job" }),
-      tile({ href: `${BASE}/accounts`, iconName: "lock", title: "Accounts", detail: "Logins for job sites" }),
-      tile({ href: `${BASE}/settings`, iconName: "settings", title: "Settings", detail: "No response, Applications tab" }),
-      tile({ href: `${BASE}/setup`, iconName: "sync", title: "Google Sheet", detail: sync.lastError ? "Sync problem: tap to see" : sync.setUp ? "Synced with your sheet" : "Not set up yet", urgent: Boolean(sync.lastError) })
+      contactsOn && tile({ href: `${BASE}/notes`, iconName: "edit", title: "Notes", detail: data.notes ? `Main note and ${plural(data.notes, "person", "people")}` : "Questions to ask, people you met" }),
+      has("work.resumes") && tile({ href: `${BASE}/resumes`, iconName: "note", title: "Make resume", detail: "One page, tailored to a job" }),
+      appsOn && tile({ href: `${BASE}/accounts`, iconName: "lock", title: "Accounts", detail: "Logins for job sites" }),
+      appsOn && tile({ href: `${BASE}/settings`, iconName: "settings", title: "Settings", detail: "No response, Applications tab" }),
+      contactsOn && tile({ href: `${BASE}/setup`, iconName: "sync", title: "Google Sheet", detail: sync.lastError ? "Sync problem: tap to see" : sync.setUp ? "Synced with your sheet" : "Not set up yet", urgent: Boolean(sync.lastError) })
     ));
 }

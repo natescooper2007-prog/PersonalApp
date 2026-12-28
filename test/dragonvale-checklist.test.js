@@ -259,6 +259,6 @@ test("writes outside column A are refused, and an unset sheet says what's missin
   const { call } = await setup(t, { sheets: { configured: false } });
   const result = await call("POST", "/checklist/preview");
   assert.equal(result.status, 409);
-  assert.match(result.body.error, /DRAGONVALE_SHEET_ID/);
+  assert.match(result.body.error, /Settings → Connections/);
   assert.equal((await call("GET", "/checklist")).body.configured, false);
 });

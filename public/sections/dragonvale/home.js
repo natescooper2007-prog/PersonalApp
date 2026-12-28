@@ -10,7 +10,9 @@ function tile({ href, iconName, title, detail }) {
     el("span", { class: "dv-tile-detail" }, detail));
 }
 
-export async function render(root, { api }) {
+export async function render(root, { api, has = () => true }) {
+  // One tile per DragonVale feature that's on for this person.
+  const on = (id) => has(`dragonvale.${id}`);
   const page = el("div", { class: "dv-page" }, loading());
   root.append(page);
   let data;
@@ -29,11 +31,11 @@ export async function render(root, { api }) {
       : null,
     data.event ? el("p", { class: "dv-event-line" }, icon("sparkle"), "Event: ", el("strong", {}, data.event.name)) : null,
     el("nav", { class: "dv-tiles", "aria-label": "DragonVale" },
-      tile({ href: `${BASE}/dragonarium`, iconName: "book", title: "Dragonarium", detail: `${data.owned} of ${data.total} owned` }),
-      tile({ href: `${BASE}/breeding`, iconName: "egg", title: "Breeding", detail: data.breeding ? plural(data.breeding, "combo") + " on your list" : "Your list is empty" }),
-      tile({ href: `${BASE}/rift`, iconName: "rift", title: "Rift breeding", detail: plural(data.rift, "rift dragon") }),
-      tile({ href: `${BASE}/pathways`, iconName: "path", title: "Pathways", detail: "What to breed first" }),
-      tile({ href: `${BASE}/available`, iconName: "sparkle", title: "Available now", detail: `${data.available} you can breed` }),
+      on("dragonarium") && tile({ href: `${BASE}/dragonarium`, iconName: "book", title: "Dragonarium", detail: `${data.owned} of ${data.total} owned` }),
+      on("breeding") && tile({ href: `${BASE}/breeding`, iconName: "egg", title: "Breeding", detail: data.breeding ? plural(data.breeding, "combo") + " on your list" : "Your list is empty" }),
+      on("rift") && tile({ href: `${BASE}/rift`, iconName: "rift", title: "Rift breeding", detail: plural(data.rift, "rift dragon") }),
+      on("pathways") && tile({ href: `${BASE}/pathways`, iconName: "path", title: "Pathways", detail: "What to breed first" }),
+      on("available") && tile({ href: `${BASE}/available`, iconName: "sparkle", title: "Available now", detail: `${data.available} you can breed` }),
       tile({ href: `${BASE}/settings`, iconName: "settings", title: "Event & settings", detail: data.event ? data.event.name : "No event" })
     )
   );

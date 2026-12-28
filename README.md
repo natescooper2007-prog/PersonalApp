@@ -15,12 +15,62 @@ Same setup as Nate's Kitchen: Node + Express serving plain HTML/CSS/JS (no build
    - `GOOGLE_REDIRECT_URI`: locally, `http://localhost:3000/api/school/google/callback`.
    - `ANTHROPIC_API_KEY`: required to extract syllabus deadlines. Keep it private.
    - `ANTHROPIC_MODEL`: defaults to `claude-sonnet-5-5`.
-   - `EMAIL_WEBHOOK_SECRET`: `openssl rand -hex 32`; shared only with your Gmail Apps Script.
-   - `GARMIN_API_KEY`: your Garmin Connect Personal API key, as described in the Workouts setup below. Leave it empty to turn Garmin sync off.
+   - `GOOGLE_SERVICE_ACCOUNT_JSON_BASE64`: the Google service account used for Work and DragonVale sheets (see Work below). Optional.
+   - Everything personal (Brightspace feed, Garmin key, recipe site, sheets, portfolio, Gmail token) is saved per person in the app, under **Settings → Connections**, not in `.env`.
 3. Run `npm run migrate` to create the tables.
-4. Create your login (there is no signup page): `npm run user:create -- nate`. You'll be asked for a password of 10+ characters. The time zone defaults to `America/Toronto`; pass `--time-zone Area/City` to change it. To change the password later: `npm run user:create -- nate --reset-password`, which also logs out every device.
+4. Create the owner login: `npm run user:create -- nate`. Everyone else joins with an invite link (see Accounts and invites). You'll be asked for a password of 10+ characters. The time zone defaults to `America/Toronto`; pass `--time-zone Area/City` to change it. To change the password later: `npm run user:create -- nate --reset-password`, which also logs out every device.
 5. Run `npm start` and open http://localhost:3000.
 6. Run `npm test` for the automated tests. They don't need a database.
+
+## Accounts and invites
+
+The hub is invite-only. The first account (made with `npm run user:create`) is the
+**owner**; `--member` makes a regular account instead.
+
+- **Inviting.** The owner opens More → Admin → Invite someone. The link is shown once,
+  works once, and expires after 7 days; send it yourself. It opens `/join`, where the
+  person picks a username, password and time zone. New accounts start with each
+  feature's default (School with Brightspace and Google Calendar, Workouts with manual
+  workouts, and Ideas).
+- **Features** (`core/features.js` is the list). In Admin, tap a person to choose their
+  features: a checklist grouped by section with "Select all", presets (Student = School,
+  Workouts, Ideas; Everything; None; Copy from…), and the bottom bar: Home, exactly 3
+  sections, More (fewer than 3 when they have fewer sections), dragged into order, with
+  an optional "Let them reorder these". Changes apply on their next page load. A feature
+  marked "only for selected users" (Admin → Features) is never turned on by a preset or
+  Select all: tick it for each person. A feature someone doesn't have answers 404 on
+  every page and API route, its Connections card is hidden and its syncs and Claude
+  calls never run. People can switch off features they were given (Settings → Sections;
+  Admin shows what they've hidden) but never turn on one they weren't. New features are
+  off for everyone except owners until given to someone.
+- **Get started** on Home lists each feature that's on but still needs its connection,
+  linking to the steps on that Connections card.
+- **Admin** (owner only): the accounts list (search, joined, last active, features,
+  Claude this month); on a person's page, their features, Claude cap, disable (logs them
+  out everywhere) and delete with all their data (type the username to confirm).
+- **Each account's data is its own.** Every personal table has `user_id ... ON DELETE
+  CASCADE` and every query filters by it. Only the DragonVale wiki facts are shared.
+- **Connections.** Each person saves their own Brightspace feed, Garmin key, recipe site,
+  Work sheet, DragonVale sheet, portfolio and Gmail token in Settings → Connections. They
+  are encrypted with `TOKEN_ENCRYPTION_KEY`, never sent back to the browser (only the
+  last few characters), and every sync job loops over the people who have that
+  connection, one at a time. Google Calendar uses the app's OAuth client; the app is
+  unverified, so Google shows a warning (Advanced → Go to … (unsafe)), which the
+  Calendar card explains.
+- **Claude cap.** Every Claude call (syllabus, course review, email, grocery sorting, job
+  extraction, resume picking) is counted per person per local month. The default is 100
+  calls; the owner's default is 1,000. When the cap is reached the call is refused with a
+  clear message (job extraction and resume picking fall back to the form or to all items).
+- **Own account** (Settings → Account): change password, time zone, log out everywhere,
+  download my data (JSON; leaves out sessions, encrypted values and Work passwords, and
+  lists resume PDFs by name only), and delete my account.
+- **Moving from the single-user setup.** On the first start, any old per-person
+  environment variable (`BRIGHTSPACE_FEED_URL`, `GARMIN_API_KEY`, `RECIPE_SITE_*`,
+  `GOOGLE_SHEET_ID` and `WORK_*_TAB`, `DRAGONVALE_SHEET_ID`, `PORTFOLIO_API_*`,
+  `EMAIL_WEBHOOK_SECRET`) is copied into the owner's connections, once each, and the log
+  says so (never the value). Once they show up in Settings → Connections, delete those
+  variables from Render.
+- `/privacy` explains what's stored and who can see it.
 
 ## Installing the app (PWA)
 
@@ -113,7 +163,10 @@ Skip `git remote add origin` if an `origin` remote already exists.
 3. Connect your GitHub account and select the Personal Hub repository.
 4. Confirm the service name and inspect `render.yaml`.
 5. Keep the build command `npm install`.
-6. Keep the start command `npm start`.
+6. Keep the start command `npm run migrate && npm start`. **The Start Command in the
+   Render dashboard must match it exactly** (Settings → Build & Deploy → Start Command):
+   a dashboard value overrides `render.yaml`, and without `npm run migrate` new
+   migrations aren't applied.
 7. Keep `/healthz` as the health check path.
 8. Create the Blueprint and open the created web service.
 
@@ -122,7 +175,7 @@ manually. The commands are:
 
 ```text
 Build command: npm install
-Start command: npm start
+Start command: npm run migrate && npm start
 Health check path: /healthz
 ```
 
@@ -136,14 +189,12 @@ In the Render service, open **Environment**, add these variables, and save:
 | `SESSION_SECRET` | Run `openssl rand -hex 32` locally and use that private value |
 | `TOKEN_ENCRYPTION_KEY` | Run `openssl rand -base64 32` locally and use that private value |
 | `NODE_ENV` | `production` |
-| `BRIGHTSPACE_FEED_URL` | Your private Brightspace iCal feed URL |
 | `ANTHROPIC_API_KEY` | Your private Anthropic API key |
 | `ANTHROPIC_MODEL` | `claude-sonnet-5-5` |
-| `EMAIL_WEBHOOK_SECRET` | Shared random secret for the Gmail Apps Script webhook |
 | `GOOGLE_CLIENT_ID` | OAuth Web client ID from Google Cloud |
 | `GOOGLE_CLIENT_SECRET` | OAuth Web client secret from Google Cloud |
 | `GOOGLE_REDIRECT_URI` | `https://<your-service>.onrender.com/api/school/google/callback` |
-| `GARMIN_API_KEY` | Your Garmin Connect Personal API key (the key only, no comment) |
+| `GOOGLE_SERVICE_ACCOUNT_JSON_BASE64` | The service account key for Work and DragonVale sheets (optional) |
 
 `PORT` is provided automatically by Render. Do not add `PORT=3000` to the production
 service.
@@ -153,9 +204,9 @@ the production key after OAuth tokens are stored.
 
 ### Brightspace deadline sync
 
-Set `BRIGHTSPACE_FEED_URL` in the local `.env` file or the Render service's Environment
-settings. Keep this private URL out of source control and browser code. When configured,
-the web process syncs once at startup and then hourly. The timer only runs while the
+Each person pastes their private feed URL in Settings → Connections → Brightspace
+calendar (stored encrypted, never sent back to the browser). The web process syncs every
+person with a feed once at startup and then hourly, one person at a time. The timer only runs while the
 web process is awake; on Render's free web service, inactivity sleep pauses hourly
 runs until the next request wakes the service.
 
@@ -164,12 +215,11 @@ such as `Fall 2026 - ECSE-200-001/002`; synced courses appear in the existing Sc
 class dropdown and can be nicknamed or deactivated in Settings. Feed events are
 deduplicated by their iCal UID and matched to an existing deadline with the same course,
 title, and local due date. Syncs update only unedited feed-owned deadlines and remove
-stale feed-owned rows; manual, syllabus, and edited deadlines are preserved. Because
-the feed URL is one global environment variable, sync refuses to run if more than one
-app user exists rather than assigning the private feed to the wrong account.
+stale feed-owned rows; manual, syllabus, and edited deadlines are preserved. A feed only
+ever writes into the account that saved it.
 
-To run a one-time sync locally, use `npm run sync:brightspace` with `DATABASE_URL` and
-`BRIGHTSPACE_FEED_URL` set. The existing School migration already provides the
+To run a one-time sync locally, use `npm run sync:brightspace` with `DATABASE_URL` set;
+it syncs every person who saved a feed. The existing School migration already provides the
 `deadline_sources` table used for feed deduplication.
 
 ### Syllabus deadline extraction
@@ -258,17 +308,15 @@ with the Gmail label `deadlines`, sends each plain-text body to the HTTPS backen
 a bearer secret, and adds `hub-processed` only after successful delivery. The backend
 deduplicates on Gmail message ID, sends the body to Claude for extraction, then discards
 it. It stores message headers and extracted review candidates, not the raw email body.
-Nothing is added to or changed in deadlines until you review the candidates. Email
-intake requires exactly one app owner account.
+Nothing is added to or changed in deadlines until you review the candidates. Each person
+has their own token, and emails go into the account the token belongs to.
 
 #### Configure the backend
 
-1. Generate a long random secret locally with `openssl rand -hex 32`.
-2. Add it as `EMAIL_WEBHOOK_SECRET` in the Render service's **Environment** settings.
-   Do not put the secret in the Apps Script source file or commit it to the repository.
-3. Deploy the app, then open the Render **Shell** and run `npm run migrate` to apply
-   any outstanding migrations, including `006_email_messages.sql`.
-4. Use the deployed HTTPS address for the webhook; Apps Script cannot call your local
+1. In Settings → Connections → Gmail deadlines, tap **Make a token**. It is shown once;
+   only its hash is stored. Making a new one stops the old one; **Turn off** removes it.
+   Do not put the token in the Apps Script source file or commit it to the repository.
+2. Use the deployed HTTPS address shown on that card; Apps Script cannot call your local
    `localhost` server.
 
 #### Create and configure the Gmail Apps Script
@@ -285,7 +333,7 @@ intake requires exactly one app owner account.
    | Property | Value |
    | --- | --- |
    | `WEBHOOK_URL` | `https://<your-service>.onrender.com/api/school/email/webhook` |
-   | `WEBHOOK_SECRET` | The same value as Render's `EMAIL_WEBHOOK_SECRET` |
+   | `WEBHOOK_SECRET` | The token from Settings → Connections → Gmail deadlines |
 
 5. In the Apps Script editor, select and run `sendLabeledDeadlineEmails` once. Review
    and approve the requested Gmail and external-request permissions. The script creates
@@ -305,15 +353,13 @@ only, not email content or the shared secret. You can retry an email by removing
 The Workouts screen keeps the quick-log buttons and imports your Garmin Connect
 activities (runs, rides, swims, strength, yoga and more) through Garmin's
 [Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api),
-which reads only your own account. Only one environment variable is needed:
+which reads only your own account. Each person sets it up in Settings → Connections:
 
 1. Sign in to Garmin Connect on the web and open
    [Personal API Token](https://connect.garmin.com/app/settings/personalApiToken).
    Create a key and choose how long it lasts (30, 90 or 180 days, or one year). Garmin
-   shows the key **only once**, so copy it straight into `GARMIN_API_KEY` in local `.env`
-   and in Render Environment. Paste the key alone: no quotes, no comment on the same line.
-2. Deploy and run `npm run migrate` (this applies `008_garmin.sql`, which also removes the
-   old Strava tables).
+   shows the key **only once**, so paste it straight into Settings → Connections → Garmin
+   and save. **Sync now** on that card checks it.
 
 There is no access token to set up. The server exchanges the key for a bearer token
 itself (tokens last 24 hours and Garmin has no refresh tokens), keeps the token in
@@ -321,8 +367,8 @@ memory only, and gets a new one when it is close to expiring.
 
 **Syncing.** The server syncs when it starts and then every hour, and the **Sync now**
 button on Workouts syncs on demand. The first sync imports the last 12 months; later
-syncs fetch only from the newest stored day onward. Like the Brightspace feed, the key
-belongs to the hub's only user. Sync is skipped while `GARMIN_API_KEY` is empty. A
+syncs fetch only from the newest stored day onward. Each key syncs only its own account;
+people without a key are skipped. A
 Render free service sleeps when idle, so hourly syncs only happen while it is awake;
 opening the app wakes it and runs a sync at startup.
 
@@ -337,7 +383,7 @@ twice. Activities deleted in Garmin are not removed from the hub.
 
 **When the key expires.** Garmin emails you about a week before a key expires. If Garmin
 rejects the key, Settings and Workouts show "Garmin key invalid or expired". Create a new
-key, update `GARMIN_API_KEY` on Render, and the next sync picks it up after the redeploy.
+key, paste it in Settings → Connections → Garmin, and the next sync uses it.
 The key is used only on the server; it is never logged or sent to the browser.
 
 **Speed.** Runs, rides and swims show their speed: min/km for a run, km/h for a ride,
@@ -355,10 +401,8 @@ no grocery items, only your category corrections and the recipe board.
 
 1. On the recipe website, create an API key for your account with **read and write**
    access to the grocery list (scope `grocery:write`). The site shows the key once.
-2. Set `RECIPE_SITE_URL` (the site's address, e.g. `https://your-site.onrender.com`) and
-   `RECIPE_SITE_API_KEY` in local `.env` and in Render Environment. Paste each value
-   alone: no quotes, no comment on the same line.
-3. Deploy and run `npm run migrate` (this applies `011_cooking.sql`).
+2. In Settings → Connections → Recipe site, paste the site's address (e.g.
+   `https://your-site.onrender.com`) and the key, and save.
 
 Settings shows **Recipe site: Connected** when the key works. A read-only key shows "The
 recipe site key is read-only"; a revoked key shows "Recipe site key invalid or revoked".
@@ -461,14 +505,27 @@ nothing was ever imported, the sections are seeded from the sheet.
   trait (or none) and a count; the same dragon can be listed once per trait. A name the app
   doesn't know is looked up on the wiki's dragon list when you add it and imported; with no
   wiki page it's "Unable to save". Removing one never un-owns the dragon.
+- **Breeding odds** (migration `026_dragonvale_odds.sql`, rules in `core/dragonvale-odds.js`):
+  the import also reads the wiki's `Data:BreedingOdds.json` (each dragon's own chance by how many
+  you own, and cloning chances per cave) and each dragon's breeding time. What a pair can hatch
+  follows the wiki's Breeding Sandbox rules (pool of both parents' elements, hint rules,
+  availability, cave, the parent rule). The chance is the wiki's rule: a dragon's own odds, the same
+  from any pair that works (cloning odds when a parent is a copy of it). So pairs are ranked by
+  chance, then fewer extra elements in the pool, fewer other rare results, parents you own (then
+  can buy), the right traits, and less breeding time. Dragon pages, Rift cards, the Breeding list
+  and Pathways show "≈x%"; tap it for everything that pair can hatch. Every number is an estimate:
+  parent level and the Epic Breeding Island aren't counted (the wiki gives no numbers), and
+  primaries and hybrids have no odds. Odds names the wiki has no dragon for are reported
+  (`oddsWithoutDragon`), never guessed. Results are cached per user until the import, owned
+  dragons, rift dragons, favorites, event or date change. `GET /api/dragonvale/outcomes?a=&b=`.
 - **Favorites:** the star on every tile, the breeding list, Available now, Rift cards and a
   dragon's page pins it to the top of its list; each list has a Favorites filter.
 - **Pathways:** the tree of what to breed, down to dragons you own or can buy for DragonCash
   (the 10 primaries), and **Add whole path**.
 - **Available now:** dragons you don't own that can be bred now, 50 at a time.
 - **Checklist sheet** (Event & settings, migration `023_dragonvale_sheet.sql`): ticks column A
-  ("1") of your DragonVale Event Checklist Google Sheet (`DRAGONVALE_SHEET_ID`, shared with the
-  service account as Editor) for each dragon you own and unticks it for the rest, on every tab
+  ("1") of your DragonVale Event Checklist Google Sheet (link saved in Settings → Connections → DragonVale checklist sheet, shared
+  with the service account as Editor) for each dragon you own and unticks it for the rest, on every tab
   and row the dragon appears. Nothing else is written: not columns B–D, names, formulas or colours.
   Dragons are read in blocks (a `1 | 2 | 3 | 4 | Name` header row, then rows with a plain
   checkbox in A and a name in E, until the next row with text in A); Rift Grid is skipped. Names
@@ -502,11 +559,11 @@ are no notifications yet; dates use your time zone like everything else.
 More → **Work** (above Settings) → **Networking**. Contacts are kept in step with the
 "Networking contacts" tab of your Google Sheet (migration `018_work_contacts.sql`).
 
-1. Set `GOOGLE_SERVICE_ACCOUNT_JSON_BASE64` (the service account's JSON key,
-   base64-encoded: `base64 -i key.json | tr -d '\n'`) and `GOOGLE_SHEET_ID` (from the sheet's
-   URL). Share the sheet with the service account's email as **Editor**. The key stays on the
-   server and is never logged. `WORK_CONTACTS_TAB` and `WORK_COMPANIES_TAB` change the tab
-   names if you rename them.
+1. The server needs `GOOGLE_SERVICE_ACCOUNT_JSON_BASE64` (the service account's JSON key,
+   base64-encoded: `base64 -i key.json | tr -d '\n'`); it stays on the server and is never
+   logged. Each person shares their own sheet with the service account's email (shown in
+   Settings → Connections) as **Editor**, then pastes the sheet's link in Connections → Work
+   Google Sheet. "Tab names (optional)" there changes the tab names if you rename them.
 2. Open Work → **Google Sheet** → **Set up the sheet**. It shows what it will do first, then
    adds **Next follow-up**, **Tags** and **App ID** columns at the right, changes the Stage
    dropdown to Prospects / To reach out / In conversation / Done, and brings in every row.
@@ -560,7 +617,7 @@ More → **Work** → **Applications** (migration `019_work_applications.sql`).
 - **No response**: Applied and Online assessment applications with no update for 30 days
   become No response (checked when the list or Home loads, in your time zone), unless a date
   is still ahead. Change the days, or turn it off, in Work → **Settings**.
-- **The sheet**: applications sync both ways with the **Applications** tab (`WORK_APPLICATIONS_TAB`;
+- **The sheet**: applications sync both ways with the **Applications** tab (renamable under Tab names in Connections;
   created with bold frozen headings, column widths and Status / Work mode dropdowns if it's missing).
   - A row you type there with a Company and Role becomes an application and gets an App ID. Its
     history starts on its Date applied, so No response counts from then.
@@ -588,7 +645,7 @@ to apply: site, link, username or email, password, notes and the application it 
   unless you type a new one or tick **Remove the saved password**.
 - If `TOKEN_ENCRYPTION_KEY` changes, saved passwords can no longer be read, so keep it fixed.
   Without the key, sites and usernames still save but passwords can't.
-- The sheet gets an **Accounts** tab (`WORK_ACCOUNTS_TAB`): Site, Username / email, Link,
+- The sheet gets an **Accounts** tab (renamable in Connections): Site, Username / email, Link,
   Application, Notes, Password ("In the app" or "No password saved", never the password) and
   App ID. It's a one-way copy from the app (edits typed there are replaced), and rows are never deleted.
 
@@ -632,8 +689,8 @@ More → **Work** → **Make resume**, or **Tailor resume** on an application (m
 - Without Claude (`ANTHROPIC_API_KEY`), or if Claude fails, everything is included for you
   to trim.
 
-**The portfolio API** (for the portfolio site): `GET {PORTFOLIO_API_URL}/api/resume` with
-`Authorization: Bearer {PORTFOLIO_API_KEY}`; reply `401` without a valid key, and keep the
+**The portfolio API** (for the portfolio site; its address and key are saved in Settings →
+Connections → Portfolio site): `GET {address}/api/resume` with `Authorization: Bearer {key}`; reply `401` without a valid key, and keep the
 endpoint private. It returns JSON in the shape of `data/portfolio-sample.json`:
 `version` (1), `updatedAt`, `profile` {name, headline, email, phone, location, links
 [{label, url}]}, `education` [{id, school, degree, field, location, start, end,
@@ -646,8 +703,8 @@ stable, unique slug (saved resumes refer to it); dates are `YYYY-MM` and `end: n
 Present; lists may be empty and optional fields `null`; every skill named in an item or
 bullet is also in the top-level `skills`; bullet text is the full true statement with real
 numbers. The hub fetches it fresh for each new resume (10 s timeout, 1 MB cap, no
-redirects) and lists every field that doesn't match instead of guessing. Until
-`PORTFOLIO_API_URL` is set it reads `data/portfolio-sample.json` (made-up content).
+redirects) and lists every field that doesn't match instead of guessing. Until a
+portfolio is connected it reads `data/portfolio-sample.json` (made-up content).
 
 ### 5. Apply migrations
 
@@ -670,9 +727,9 @@ URL and log in. Use `--reset-password` later to change the password:
 npm run user:create -- nate --reset-password
 ```
 
-For every future app migration, deploy the code first or second only as appropriate,
-then open Render Shell and run `npm run migrate` before using the new features. The
-server does not apply migrations itself.
+Future migrations are applied by the start command (`npm run migrate && npm start`) on
+every deploy, before the server starts; a failed migration stops the deploy, and the
+old version keeps running. `npm start` alone (locally) never migrates.
 
 ### 6. Verify the production service
 

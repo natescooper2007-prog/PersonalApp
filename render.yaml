@@ -4,7 +4,9 @@ services:
     runtime: node
     plan: free
     buildCommand: npm install
-    startCommand: npm start
+    # Migrations run on every deploy before the server starts. The Render dashboard's
+    # Start Command must match this exactly.
+    startCommand: npm run migrate && npm start
     healthCheckPath: /healthz
     envVars:
       - key: NODE_ENV
@@ -15,8 +17,6 @@ services:
         sync: false
       - key: TOKEN_ENCRYPTION_KEY
         sync: false
-      - key: BRIGHTSPACE_FEED_URL
-        sync: false
       - key: ANTHROPIC_API_KEY
         sync: false
       - key: ANTHROPIC_MODEL
@@ -26,6 +26,13 @@ services:
       - key: GOOGLE_CLIENT_SECRET
         sync: false
       - key: GOOGLE_REDIRECT_URI
+        sync: false
+      - key: GOOGLE_SERVICE_ACCOUNT_JSON_BASE64
+        sync: false
+      # Legacy per-person values: copied once into the owner's Settings -> Connections
+      # on the first start after the multi-user update. Delete these (here and on
+      # Render) once the connections show up in Settings.
+      - key: BRIGHTSPACE_FEED_URL
         sync: false
       - key: EMAIL_WEBHOOK_SECRET
         sync: false

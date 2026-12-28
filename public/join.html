@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Join · Hub</title>
+  <meta name="theme-color" content="#0f1412">
+  <meta name="robots" content="noindex">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/css/app.css">
+  <script type="module" src="/js/join.js"></script>
+</head>
+<body class="login-page">
+  <main class="login-card">
+    <img src="/icons/icon-192.png" alt="" width="72" height="72">
+    <h1>Join the Hub</h1>
+    <p data-intro>Checking your invite…</p>
+    <form data-join-form novalidate hidden>
+      <label>
+        Username
+        <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="32">
+        <span class="field-hint">3–32 lowercase letters, numbers or _</span>
+      </label>
+      <label>
+        Password
+        <input name="password" type="password" autocomplete="new-password" required minlength="10" maxlength="128">
+        <span class="field-hint">At least 10 characters</span>
+      </label>
+      <label>
+        Repeat password
+        <input name="repeat" type="password" autocomplete="new-password" required>
+      </label>
+      <label>
+        Time zone
+        <select name="timeZone" data-time-zone></select>
+      </label>
+      <p class="form-error" data-error role="alert" hidden></p>
+      <button class="button-primary" type="submit">Create my account</button>
+      <p class="login-links">By joining you agree to how the <a href="/privacy">privacy page</a> says your data is used.</p>
+    </form>
+  </main>
+</body>
+</html>

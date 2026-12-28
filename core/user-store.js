@@ -2,12 +2,12 @@
 
 function createUserStore(database) {
   return {
-    async createUser({ username, passwordHash, timeZone }) {
+    async createUser({ username, passwordHash, timeZone, role = "owner" }) {
       const { rows } = await database.query(
-        `INSERT INTO users (username, password_hash, time_zone)
-         VALUES ($1, $2, $3)
+        `INSERT INTO users (username, password_hash, time_zone, role)
+         VALUES ($1, $2, $3, $4)
          RETURNING id, username, time_zone, role`,
-        [username, passwordHash, timeZone]
+        [username, passwordHash, timeZone, role]
       );
       return rows[0];
     },
@@ -28,7 +28,7 @@ function createUserStore(database) {
 
     async findUserByUsername(username) {
       const { rows } = await database.query(
-        "SELECT id, username, password_hash, time_zone, role FROM users WHERE username = $1",
+        "SELECT id, username, password_hash, time_zone, role, disabled_at FROM users WHERE username = $1",
         [username]
       );
       return rows[0] || null;
@@ -50,7 +50,8 @@ function createUserStore(database) {
       const { rows } = await database.query(
         `SELECT users.id, users.username, users.time_zone, users.role
          FROM sessions JOIN users ON users.id = sessions.user_id
-         WHERE sessions.token_hash = $1 AND sessions.expires_at > NOW()`,
+         WHERE sessions.token_hash = $1 AND sessions.expires_at > NOW()
+           AND users.disabled_at IS NULL`,
         [tokenHash]
       );
       return rows[0] || null;

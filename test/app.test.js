@@ -213,11 +213,22 @@ test("pages carry a strict Content-Security-Policy", async (t) => {
 });
 
 test("secret-protected Gmail intake is available before login without looking up a session", async (t) => {
+  const token = "test-webhook-secret-test-webhook-secret-test-webhook-secret-test-webhook-secret-";
+  const { sha256 } = require("../core/connections");
   const database = {
-    async query(sql) {
-      if (sql.includes("SELECT id, time_zone FROM users")) {
-        return { rows: [{ id: 1, time_zone: "America/Toronto" }] };
+    async query(sql, values = []) {
+      // The token decides whose email it is (only its hash is stored).
+      if (sql.includes("FROM user_connections c JOIN users u")) {
+        return { rows: values[0] === sha256(token) ? [{ id: 1, time_zone: "America/Toronto", role: "owner" }] : [] };
       }
+      // Features: no rows, so an owner has every feature (email intake included).
+      if (sql.includes("FROM user_features") || sql.includes("FROM user_nav")) return { rows: [] };
+      if (sql.includes("SELECT id, role, time_zone, claude_monthly_cap FROM users")) {
+        return { rows: [{ id: 1, role: "owner", time_zone: "America/Toronto", claude_monthly_cap: null }] };
+      }
+      if (sql.includes("FROM app_settings")) return { rows: [] };
+      if (sql.includes("INSERT INTO claude_usage")) return { rows: [{ calls: 1 }] };
+      if (sql.includes("UPDATE user_connections")) return { rows: [] };
       if (sql.includes("INSERT INTO email_messages")) return { rows: [{ id: "1" }] };
       if (sql.includes("UPDATE email_messages SET status")) return { rows: [] };
       throw new Error(`Unexpected SQL: ${sql}`);
@@ -225,7 +236,6 @@ test("secret-protected Gmail intake is available before login without looking up
   };
   const { request, store } = await startServer(t, {
     database,
-    emailWebhookSecret: "test-webhook-secret-test-webhook-secret-test-webhook-secret-test-webhook-secret-",
     emailExtractor: async () => []
   });
   const sessionLookups = store.calls.getSession;
@@ -276,7 +286,9 @@ test("Workouts sub-pages get the app shell and the registry marks them", async (
   assert.equal((await request("/school/anything")).status, 404);
 
   const registry = await (await request("/js/section-registry.js")).text();
-  const sections = JSON.parse(registry.replace(/^export const sections = /, "").replace(/;\s*$/, ""));
-  assert.equal(sections.find((section) => section.id === "workouts").subpages, true);
-  assert.equal(sections.find((section) => section.id === "school").subpages, undefined);
+  const features = JSON.parse(registry.slice(registry.indexOf("["), registry.indexOf(";\nexport const sections")));
+  assert.equal(features.find((feature) => feature.id === "workouts").subpages, true);
+  assert.equal(features.find((feature) => feature.id === "school").subpages, undefined);
+  assert.deepEqual(features.find((feature) => feature.id === "workouts.manual").pages, ["/log"]);
+  assert.match(registry, /export const sections = features\.filter/);
 });

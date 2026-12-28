@@ -1,10 +1,4 @@
-// School section: server-side module. See SPEC.md and core/sections.js.
+// The school section's router. Its title, icon, pages and parts are in core/features.js.
 const { createRouter } = require("./routes");
 
-module.exports = {
-  id: "school",
-  title: "School",
-  icon: "school",
-  placement: "tab",
-  createRouter
-};
+module.exports = { createRouter };

@@ -2,6 +2,9 @@ const crypto = require("node:crypto");
 const express = require("express");
 const { localDate } = require("../../core/time");
 const { extractEmailDeadlines, EMAIL_MAX_TEXT_LENGTH } = require("../../core/email-deadlines");
+const { createConnections } = require("../../core/connections");
+const { useClaude } = require("../../core/claude-usage");
+const { hasAnyFeature } = require("../../core/feature-access");
 
 const PROCESSING_TIMEOUT_MINUTES = 15;
 
@@ -96,9 +99,16 @@ async function claimMessage(database, userId, message) {
   return { id: rows[0]?.id, status: rows[0]?.status, claimed: false };
 }
 
+// Each person's Gmail script sends their own intake token (Settings → Connections →
+// Gmail deadlines); only its SHA-256 is stored, and it decides whose email this is.
+function bearerToken(req) {
+  const match = /^Bearer ([^\s]+)$/.exec(req.get("authorization") || "");
+  return match ? match[1] : null;
+}
+
 function createEmailWebhookRouter({
   database,
-  webhookSecret = process.env.EMAIL_WEBHOOK_SECRET,
+  connections = database ? createConnections({ database }) : null,
   emailExtractor = extractEmailDeadlines,
   logger = console,
   now = Date.now
@@ -106,15 +116,24 @@ function createEmailWebhookRouter({
   const router = express.Router();
 
   router.post("/webhook", async (req, res) => {
-    if (typeof webhookSecret !== "string" || Buffer.byteLength(webhookSecret) < 32) {
-      return res.status(503).json({
-        error: "Set EMAIL_WEBHOOK_SECRET to a random value of at least 32 bytes."
-      });
+    if (!database || !connections) return res.status(503).json({ error: "Database is unavailable." });
+    let owner;
+    try {
+      owner = await connections.intakeUser(bearerToken(req));
+    } catch (error) {
+      logger.error("Email webhook lookup failed.", error.code || "unknown");
+      return res.status(500).json({ error: "Email could not be processed. The script can retry it." });
     }
-    if (!hasSecret(req, webhookSecret)) {
-      return res.status(401).json({ error: "Email webhook authorization failed." });
+    if (!owner) return res.status(401).json({ error: "Email webhook authorization failed." });
+    // Email intake turned off for this person (Admin or Settings → Sections).
+    let intakeOn;
+    try {
+      intakeOn = await hasAnyFeature(database, owner, ["school.email"]);
+    } catch (error) {
+      logger.error("Email webhook lookup failed.", error.code || "unknown");
+      return res.status(500).json({ error: "Email could not be processed. The script can retry it." });
     }
-    if (!database) return res.status(503).json({ error: "Database is unavailable." });
+    if (!intakeOn) return res.status(404).json({ error: "Email intake is off for this account." });
 
     let message;
     try {
@@ -124,15 +143,6 @@ function createEmailWebhookRouter({
     }
 
     try {
-      const { rows: owners } = await database.query(
-        "SELECT id, time_zone FROM users WHERE role = 'owner' ORDER BY id"
-      );
-      if (owners.length !== 1) {
-        return res.status(503).json({
-          error: "Email intake requires exactly one owner account."
-        });
-      }
-      const owner = owners[0];
       const claim = await claimMessage(database, owner.id, message);
       if (!claim.claimed) {
         if (!claim.id || !claim.status) {
@@ -151,6 +161,7 @@ function createEmailWebhookRouter({
       }
 
       try {
+        await useClaude(database, owner.id, "email");
         const candidates = await emailExtractor({
           text: message.text,
           sender: message.sender,
@@ -170,6 +181,7 @@ function createEmailWebhookRouter({
            WHERE id = $1 AND user_id = $2`,
           [claim.id, owner.id, status, JSON.stringify(storedCandidates)]
         );
+        await connections.record(owner.id, "email_intake", null).catch(() => {});
         return res.status(200).json({ accepted: true, status, duplicate: false });
       } catch (error) {
         await database.query(

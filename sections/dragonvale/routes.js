@@ -3,11 +3,13 @@
 // breeding list and the event setting are per user. Breeding conditions are
 // only worked out for a dragon's detail page, when adding it to the breeding
 // list, and for Pathways and Available now (which exist to show them).
+const crypto = require("node:crypto");
 const express = require("express");
 const { withTransaction } = require("../../core/courses");
 const { loadNameFixes, runImport } = require("../../core/dragonvale-import");
 const { WikiError, findWikiDragon, wikiPageUrl, wikiSearchUrl } = require("../../core/dragonvale-wiki");
 const { TRAITS, canHaveTrait, classify, possibleTraits, riftBoard } = require("../../core/dragonvale-rift");
+const { ASSUMPTIONS, CAVES, caveFor, outcomes, percent, pickPairs, scorePair } = require("../../core/dragonvale-odds");
 const {
   applyImport,
   createChecklistSheets,
@@ -18,6 +20,7 @@ const {
   queueChecklistSync,
   scheduleChecklistSync
 } = require("../../core/dragonvale-checklist");
+const { createConnections } = require("../../core/connections");
 const {
   availabilityOf,
   availableNow,
@@ -26,9 +29,11 @@ const {
   describeHint,
   isBuyable,
   isRiftOnly,
+  oddsContext,
   pathwaySteps,
   riftGroups,
-  suggestPair
+  suggestPair,
+  suggestPairs
 } = require("../../core/dragonvale-breeding");
 
 const PAGE_SIZE = 50;
@@ -71,15 +76,26 @@ const filterParam = (value) => (FILTERS.has(value) ? value : "all");
 const categoryParam = (value) => (CATEGORIES.has(value) ? value : null);
 
 // importOptions (tests): { sheetPath, fixesPath, pauseMs } for runImport.
-// checklistSheets: the checklist Google Sheet's client; checklistOptions (tests):
-// { fixesPath, delayMs } for core/dragonvale-checklist.js.
-function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, checklistSheets = createChecklistSheets(), checklistOptions = {} } = {}) {
+// checklistSheets (tests): one checklist client for everyone instead of each person's
+// saved sheet; checklistOptions (tests): { fixesPath, delayMs } for core/dragonvale-checklist.js.
+function createRouter({
+  database, fetchImpl, wikiBase, importOptions = {}, checklistSheets = null, checklistOptions = {},
+  connections = database ? createConnections({ database }) : null
+} = {}) {
   const router = express.Router();
   const checklistFixes = () => loadChecklistFixes(checklistOptions.fixesPath);
+  const unconfiguredChecklist = createChecklistSheets("");
+  const savedChecklist = connections
+    ? connections.perUser("dragonvale_sheet", (connection) => createChecklistSheets(connection.config.sheetId))
+    : async () => null;
+  // The person's own checklist sheet (Settings → Connections), or an unconfigured client.
+  const checklistFor = async (userId) => checklistSheets || await savedChecklist(userId) || unconfiguredChecklist;
   // After owned dragons change: a debounced sync (skipped until the first one is confirmed).
-  const ownedChanged = (db, req) => scheduleChecklistSync({
-    database: db, sheets: checklistSheets, userId: req.user.id, fixes: checklistFixes(), delayMs: checklistOptions.delayMs
-  });
+  // Not while the Checklist sheet feature is off for this person.
+  const checklistOn = async (req) => !req.features || (await req.features()).on.has("dragonvale.checklist");
+  const ownedChanged = (db, req) => checklistOn(req).then((on) => on ? checklistFor(req.user.id) : null).then((sheets) => sheets && scheduleChecklistSync({
+    database: db, sheets, userId: req.user.id, fixes: checklistFixes(), delayMs: checklistOptions.delayMs
+  })).catch((error) => console.error("DragonVale checklist sync failed:", error.message));
   // Shared facts, reloaded only after an import (by this server or `npm run dv:import`).
   let cache = { version: null, world: null };
   let refreshing = false;
@@ -87,18 +103,23 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
   async function loadWorld(db) {
     const { rows } = await db.query("SELECT COALESCE(MAX(id), 0)::text AS version FROM dv_import_runs WHERE status = 'ok'");
     if (cache.world && cache.version === rows[0].version) return cache.world;
-    const [dragons, hints] = await Promise.all([
-      db.query(`SELECT id::text AS id, name, wiki_order, rarity, elements, is_limited, buy_currency, in_wiki, wiki_title, alias, traits
+    const [dragons, hints, odds] = await Promise.all([
+      db.query(`SELECT id::text AS id, name, wiki_order, rarity, elements, breeding_elements, tags, breeding_seconds,
+                  is_limited, buy_currency, in_wiki, wiki_title, alias, traits
                 FROM dv_dragons`),
       db.query(`SELECT dragon_id::text AS dragon_id, required_dragons, required_elements, both_parents_elements, minimum_elements,
                   any_pair, required_traits, required_dragon_traits, rift_alignment, required_cave, required_clone_cave,
                   required_weather, required_time, required_artifacts, required_decorations, is_evolution, prerequisites
-                FROM dv_breeding_hints`)
+                FROM dv_breeding_hints`),
+      db.query("SELECT dragon_id::text AS dragon_id, breed, clone_single, clone_double FROM dv_breeding_odds")
     ]);
+    const numbers = (values) => (values || []).map(Number).filter((n) => Number.isFinite(n));
+    const caveOdds = (value) => Object.fromEntries(Object.entries(value || {}).map(([cave, n]) => [cave, Number(n)]).filter(([, n]) => Number.isFinite(n)));
     const world = {
       dragons: new Map(dragons.rows.map((row) => [row.id, { ...row, elements: row.elements || [] }])),
       byName: new Map(dragons.rows.map((row) => [row.name, { ...row, elements: row.elements || [] }])),
-      hints: new Map(hints.rows.map((row) => [row.dragon_id, row]))
+      hints: new Map(hints.rows.map((row) => [row.dragon_id, row])),
+      odds: new Map(odds.rows.map((row) => [row.dragon_id, { breed: numbers(row.breed), cloneSingle: caveOdds(row.clone_single), cloneDouble: caveOdds(row.clone_double) }]))
     };
     // byName and dragons must share objects.
     world.byName = new Map([...world.dragons.values()].map((dragon) => [dragon.name, dragon]));
@@ -166,10 +187,49 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
     return dragon;
   }
 
-  // What the detail page and the breeding list show for a dragon's combo.
-  function comboFor(dragon, world, player) {
+  // Odds results per user, kept until anything they depend on changes: the wiki
+  // import, owned dragons, your rift dragons, favorites, the event or the date.
+  const MAX_MEMO = 300;
+  const memo = new Map();
+  const digest = (value) => crypto.createHash("sha1").update(value).digest("hex").slice(0, 16);
+  function playerKey(req, player, extra = "") {
+    const event = player.event ? `${player.event.id || ""}:${player.event.name}` : "-";
+    return digest([cache.version, req.user.id, [...player.owned].sort().join(","), [...(player.favorites || [])].sort().join(","), event, player.today, extra].join("|"));
+  }
+  function remember(key, compute) {
+    if (memo.has(key)) {
+      const value = memo.get(key);
+      memo.delete(key);
+      memo.set(key, value);
+      return value;
+    }
+    const value = compute();
+    memo.set(key, value);
+    if (memo.size > MAX_MEMO) memo.delete(memo.keys().next().value);
+    return value;
+  }
+
+  // A scored pair (core/dragonvale-odds.js) -> what the pages show.
+  const pairJson = (pair, world) => pair && {
+    parents: pair.parents.map((parent) => ({
+      id: parent.id, name: parent.name, trait: parent.trait, owned: parent.owned, buyable: isBuyable(world.dragons.get(parent.id))
+    })),
+    chance: pair.chance,
+    percent: percent(pair.chance),
+    extra: pair.extra,
+    cave: pair.cave,
+    need: pair.parents.filter((parent) => !parent.ready).map((parent) => `${parent.name}${parent.trait ? ` · ${parent.trait}` : ""}`)
+  };
+
+  // What the detail page and the breeding list show for a dragon's combo: the best
+  // pair by the odds model, the best with what you own, and a few other options.
+  function comboFor(dragon, world, player, req) {
     const described = describeHint(world.hints.get(dragon.id));
-    const pair = described.breedable ? suggestPair(dragon, world, player) : null;
+    const pairs = !described.breedable ? []
+      : req ? remember(`${playerKey(req, player)}|combo|${dragon.id}`, () => suggestPairs(dragon, world, player, { limit: 12 }))
+        : suggestPairs(dragon, world, player, { limit: 12 });
+    const pair = pairs[0] || null;
+    const picked = pickPairs(pairs.map((item) => item.odds));
     return {
       lines: described.lines,
       breedable: described.breedable,
@@ -179,8 +239,18 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
           name: parent.name,
           owned: player.owned.has(parent.id),
           buyable: isBuyable(parent)
-        }))
-      }
+        })),
+        chance: pair.odds.chance,
+        percent: percent(pair.odds.chance)
+      },
+      odds: pair ? {
+        chance: picked.chance,
+        percent: percent(picked.chance),
+        best: pairJson(picked.best, world),
+        bestOwned: pairJson(picked.bestOwned, world),
+        others: picked.others.map((item) => pairJson(item, world)),
+        assumptions: ASSUMPTIONS
+      } : null
     };
   }
 
@@ -334,7 +404,7 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
         sections: sections.rows,
         onList: entry.rows[0]?.id || null
       },
-      combo: comboFor(dragon, world, player),
+      combo: comboFor(dragon, world, player, req),
       rift: await riftDetail(db, req, world, player, dragon),
       event: eventInfo(player.event),
       nav
@@ -386,7 +456,8 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
         gotIt: row.got_it,
         owned: player.owned.has(dragon.id),
         favorite: player.favorites.has(dragon.id),
-        lines: describeHint(world.hints.get(dragon.id)).lines
+        lines: describeHint(world.hints.get(dragon.id)).lines,
+        odds: typedPairOdds(dragon, row.parent_a, row.parent_b, world, player)
       };
     };
     const rows = favoritesFirst(open.rows.filter((row) => world.dragons.has(row.dragon_id)).map(entry));
@@ -398,6 +469,18 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
       recentlyMoved: moved.rows.filter((row) => world.dragons.has(row.dragon_id))
         .map((row) => ({ id: row.id, dragon: { id: row.dragon_id, name: world.dragons.get(row.dragon_id).name }, movedAt: row.moved_at }))
     };
+  }
+
+  // The parents typed on the breeding list -> the chance for that pair, when both
+  // are dragons the app knows and the pair can hatch the target (traits taken as needed).
+  function typedPairOdds(dragon, a, b, world, player) {
+    const parents = [a, b].map((name) => (name ? world.byName.get(name) : null));
+    if (!parents[0] || !parents[1]) return null;
+    const hint = world.hints.get(dragon.id);
+    const needsTraits = Boolean(hint && (hint.required_traits.length || hint.required_dragon_traits.length));
+    const score = scorePair(dragon, parents.map((parent) => ({ dragon: parent, trait: null, owned: player.owned.has(parent.id) })),
+      oddsContext(world, player), { detail: false, trusted: needsTraits });
+    return score ? { a: parents[0].id, b: parents[1].id, chance: score.chance, percent: percent(score.chance), cave: score.cave } : { a: parents[0].id, b: parents[1].id, invalid: true };
   }
 
   // Event combo only for a limited dragon while an event is set (permanent dragons stay permanent).
@@ -431,8 +514,10 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
     res.status(201).json({ added: dragon.name, kind, eventName, ...(await breedingList(db, req)) });
   }));
 
-  // Two typed parents -> what they can breed now. The breeding page picks the
-  // first "exact" child (the wiki names these parents), else lists "possible".
+  // Two typed parents -> what they can hatch now, by the wiki's Breeding Sandbox rules
+  // (childrenOf uses the odds module), with each one's wiki chance as an estimate.
+  // The breeding page picks the first "exact" child (the wiki names these parents),
+  // else lists "possible". cannotBreed: the two can't breed together (Fire + Cold).
   router.get("/children", route(async (req, res, db) => {
     const [world, player] = await Promise.all([loadWorld(db), loadPlayer(db, req)]);
     const byLower = new Map([...world.dragons.values()].filter((dragon) => dragon.in_wiki !== false)
@@ -446,22 +531,30 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
     };
     const a = parent(req.query.a, "First parent");
     const b = parent(req.query.b, "Second parent");
-    const { exact, possible, exactNotNow } = childrenOf(a, b, world, player);
+    const { exact, possible, exactNotNow, cannotBreed } = remember(`${playerKey(req, player)}|children|${a.id}|${b.id}`,
+      () => childrenOf(a, b, world, player));
     const onList = new Set((await db.query(
       "SELECT dragon_id::text AS id FROM dv_breeding_list WHERE user_id = $1 AND moved_at IS NULL",
       [req.user.id]
     )).rows.map((row) => row.id));
-    const item = ({ dragon }) => ({
+    const item = ({ dragon, odds, cave, parent, notes }) => ({
       ...brief(dragon, player),
       onList: onList.has(dragon.id),
-      lines: describeHint(world.hints.get(dragon.id)).lines
+      lines: describeHint(world.hints.get(dragon.id)).lines,
+      chance: odds,
+      percent: percent(odds),
+      cave,
+      parent,
+      notes
     });
     res.json({
       parents: [a, b].map((dragon) => brief(dragon, player)),
       exact: exact.map(item),
       exactNotNow: exactNotNow.map(({ dragon, availability }) => ({ id: dragon.id, name: dragon.name, label: availability.label })),
       possible: possible.slice(0, CHILDREN_LIMIT).map(item),
-      possibleTotal: possible.length
+      possibleTotal: possible.length,
+      cannotBreed,
+      assumptions: ASSUMPTIONS
     });
   }));
 
@@ -671,10 +764,13 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
     return rows[0].id;
   }
 
+  const inventoryKey = (inventory) => inventory.map((entry) => `${entry.dragon.id}:${entry.trait || ""}:${entry.count}`).join(",");
+
   router.get("/rift", route(async (req, res, db) => {
     const [world, player] = await Promise.all([loadWorld(db), loadPlayer(db, req)]);
     const inventory = await loadInventory(db, req.user.id, world);
-    res.json({ ...riftBoard(world, inventory, player), inventory: inventory.reduce((sum, entry) => sum + entry.count, 0) });
+    const board = remember(`${playerKey(req, player, inventoryKey(inventory))}|rift`, () => riftBoard(world, inventory, player));
+    res.json({ ...board, inventory: inventory.reduce((sum, entry) => sum + entry.count, 0), assumptions: ASSUMPTIONS });
   }));
 
   router.get("/rift/mine", route(async (req, res, db) => {
@@ -792,6 +888,34 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
     res.json({ ok: true });
   }));
 
+  // What a pair can hatch: ?a=<id>&b=<id>[&ta=<trait>&tb=<trait>][&target=<id>|&cave=Normal|Rift|Coop].
+  // Results with the wiki's odds (rarest chance first), then those it gives no odds for.
+  router.get("/outcomes", route(async (req, res, db) => {
+    const [world, player] = await Promise.all([loadWorld(db), loadPlayer(db, req)]);
+    const a = findDragon(world, req.query.a);
+    const b = findDragon(world, req.query.b);
+    const trait = (value, dragon) => (value && TRAITS.includes(value) && canHaveTrait(dragon, value) ? value : null);
+    const parents = [{ dragon: a, trait: trait(req.query.ta, a) }, { dragon: b, trait: trait(req.query.tb, b) }];
+    const target = req.query.target ? findDragon(world, req.query.target) : null;
+    const cave = Object.values(CAVES).includes(req.query.cave) ? req.query.cave
+      : target ? caveFor(target, world.hints.get(target.id)) : CAVES.Normal;
+    const list = remember(`${playerKey(req, player)}|outcomes|${a.id}:${parents[0].trait}|${b.id}:${parents[1].trait}|${cave}`,
+      () => outcomes(parents, { ...oddsContext(world, player), cave }));
+    const withOdds = list.filter((item) => item.odds !== null);
+    const without = list.filter((item) => item.odds === null);
+    const targetResult = target ? list.find((item) => item.id === target.id) : null;
+    res.json({
+      parents: parents.map((parent) => ({ id: parent.dragon.id, name: parent.dragon.name, trait: parent.trait })),
+      cave,
+      target: target ? { id: target.id, name: target.name, possible: Boolean(targetResult), chance: targetResult?.odds ?? null, percent: percent(targetResult?.odds ?? null) } : null,
+      results: withOdds.slice(0, 40).map((item) => ({ ...item, percent: percent(item.odds), owned: player.owned.has(item.id) })),
+      moreWithOdds: Math.max(0, withOdds.length - 40),
+      noOdds: without.slice(0, 40).map((item) => ({ id: item.id, name: item.name, rarity: item.rarity, parent: item.parent, notes: item.notes })),
+      moreNoOdds: Math.max(0, without.length - 40),
+      assumptions: ASSUMPTIONS
+    });
+  }));
+
   router.put("/favorites/:id", route(async (req, res, db) => {
     const dragon = findDragon(await loadWorld(db), req.params.id);
     if (typeof req.body?.favorite !== "boolean") throw httpError(400, "favorite must be true or false.");
@@ -806,7 +930,7 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
   async function pathwayFor(db, req) {
     const [world, player] = await Promise.all([loadWorld(db), loadPlayer(db, req)]);
     const dragon = findDragon(world, req.params.id);
-    const tree = buildPathway(dragon.id, world, player);
+    const tree = remember(`${playerKey(req, player)}|path|${dragon.id}`, () => buildPathway(dragon.id, world, player));
     return { world, player, dragon, tree, steps: pathwaySteps(tree) };
   }
 
@@ -818,7 +942,8 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
       target: brief(dragon, player),
       tree,
       complete: tree.complete,
-      steps: steps.map((step) => ({ ...step, onList: onList.has(step.dragonId) }))
+      steps: steps.map((step) => ({ ...step, percent: percent(step.chance), onList: onList.has(step.dragonId) })),
+      assumptions: ASSUMPTIONS
     });
   }));
 
@@ -915,9 +1040,10 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
     res.json({ event: eventInfo(await loadEvent(db, req.user.id)) });
   }));
 
-  // ---- Checklist sheet (column A of DRAGONVALE_SHEET_ID) ----
+  // ---- Checklist sheet (column A of the person's own checklist sheet) ----
 
   router.get("/checklist", route(async (req, res, db) => {
+    const checklistSheets = await checklistFor(req.user.id);
     const state = await loadChecklistState(db, req.user.id);
     res.json({
       configured: checklistSheets.configured,
@@ -932,18 +1058,18 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
 
   // Dry run: what a sync would write. Writes nothing.
   router.post("/checklist/preview", route(async (req, res, db) => {
-    res.json(await previewChecklist({ database: db, sheets: checklistSheets, userId: req.user.id, fixes: checklistFixes() }));
+    res.json(await previewChecklist({ database: db, sheets: await checklistFor(req.user.id), userId: req.user.id, fixes: checklistFixes() }));
   }));
 
   // { confirm: true } applies the first sync after its preview; later syncs need nothing.
   router.post("/checklist/sync", route(async (req, res, db) => {
     res.json(await queueChecklistSync({
-      database: db, sheets: checklistSheets, userId: req.user.id, confirm: req.body?.confirm === true, fixes: checklistFixes()
+      database: db, sheets: await checklistFor(req.user.id), userId: req.user.id, confirm: req.body?.confirm === true, fixes: checklistFixes()
     }));
   }));
 
   router.post("/checklist/import/preview", route(async (req, res, db) => {
-    res.json(await previewImport({ database: db, sheets: checklistSheets, userId: req.user.id, fixes: checklistFixes() }));
+    res.json(await previewImport({ database: db, sheets: await checklistFor(req.user.id), userId: req.user.id, fixes: checklistFixes() }));
   }));
 
   // { dragonIds } from the preview: those still ticked in the sheet become owned.
@@ -951,7 +1077,7 @@ function createRouter({ database, fetchImpl, wikiBase, importOptions = {}, check
     const ids = req.body?.dragonIds;
     if (!Array.isArray(ids) || ids.length > 5000) throw httpError(400, "dragonIds must be a list.");
     const result = await applyImport({
-      database: db, sheets: checklistSheets, userId: req.user.id, dragonIds: ids.map((id) => idParam(id)), fixes: checklistFixes()
+      database: db, sheets: await checklistFor(req.user.id), userId: req.user.id, dragonIds: ids.map((id) => idParam(id)), fixes: checklistFixes()
     });
     if (result.added.length) ownedChanged(db, req);
     res.json(result);

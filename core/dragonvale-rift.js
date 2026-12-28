@@ -18,22 +18,11 @@
 // Inputs: world (core/dragonvale-breeding.js, dragons carry `traits`), the rift
 // inventory [{ id, dragonId, trait|null, count }], owned Set(id), favorites Set(id).
 
-const { describeHint, isRiftOnly, NO_ALIGNMENT } = require("./dragonvale-breeding");
+const { describeHint, isRiftOnly, NO_ALIGNMENT, oddsContext, suggestPairs } = require("./dragonvale-breeding");
 
-const TRAITS = ["Plant", "Fire", "Earth", "Cold", "Lightning", "Water", "Air", "Metal", "Light", "Dark"];
+const { TRAITS, canHaveTrait, comparePairs, percent, possibleTraits, rankPairs } = require("./dragonvale-odds");
 const RIFT = "Rift";
 const MAX_CANDIDATES = 3;
-
-// -> the traits a dragon can have ([] = none).
-function possibleTraits(dragon) {
-  const traits = dragon?.traits;
-  if (!traits || typeof traits !== "object") return [];
-  if (traits.Available === "All") return [...TRAITS];
-  if (Array.isArray(traits.Available)) return TRAITS.filter((trait) => traits.Available.includes(trait));
-  if (typeof traits.Default === "string" && TRAITS.includes(traits.Default)) return [traits.Default];
-  return [];
-}
-const canHaveTrait = (dragon, trait) => !trait || possibleTraits(dragon).includes(trait);
 
 const counts = (items) => items.reduce((map, item) => map.set(item, (map.get(item) || 0) + 1), new Map());
 
@@ -158,8 +147,43 @@ const traitNote = (trait) => (trait
 
 const label = (entry) => `${entry.dragon.name}${entry.trait ? ` · ${entry.trait}` : " · no trait"}`;
 
+// The best pair overall for a target (any dragons, with the traits it needs), by the
+// odds model; its parents say which you'd still need. -> scored pair or null.
+function bestPossible(target, world, player, inventory) {
+  const [pair] = suggestPairs(target, world, player, { limit: 1, detailFor: 4 });
+  if (!pair) return null;
+  const inRift = (parent) => inventory.some((entry) => entry.dragon.id === parent.id && (!parent.trait || entry.trait === parent.trait));
+  const parents = pair.odds.parents.map((parent) => ({ ...parent, ready: inRift(parent) }));
+  return { ...pair.odds, parents, ready: parents.filter((parent) => parent.ready).length };
+}
+
+const pairLabel = (pair) => pair.parents.map((parent) => `${parent.name}${parent.trait ? ` · ${parent.trait}` : ""}`).join(" + ");
+const needText = (pair) => pair.parents.filter((parent) => !parent.ready).map((parent) => `${parent.name}${parent.trait ? ` · ${parent.trait}` : ""}`);
+
+// Odds for a card: the chance (the same for every valid pair: the wiki's rule), the
+// pairs to use ranked best first, and the best possible pair when it beats yours.
+function cardOdds(target, world, player, inventory, readyPairs) {
+  const ctx = oddsContext(world, player);
+  const ranked = readyPairs.length
+    ? rankPairs(target, readyPairs.map(([a, b]) => [a, b].map((entry) => ({ dragon: entry.dragon, trait: entry.trait, owned: true, ready: true, cost: 0 }))), ctx, { trusted: true, detailFor: 4 })
+    : [];
+  const possible = bestPossible(target, world, player, inventory);
+  const best = ranked[0] || null;
+  const better = possible && (!best || comparePairs(possible, best) < 0) && needText(possible).length ? possible : null;
+  const json = (pair) => pair && { label: pairLabel(pair), parents: pair.parents, chance: pair.chance, percent: percent(pair.chance), extra: pair.extra, cave: pair.cave, need: needText(pair) };
+  const chance = best ? best.chance : possible ? possible.chance : null;
+  return {
+    chance,
+    percent: percent(chance),
+    pairs: ranked.slice(0, 4).map(json),
+    bestPossible: json(better)
+  };
+}
+
 // One target -> its card: status ready | missing1 | missing2 | unknown, plus what to use or get.
-function classify(target, world, inventory, { owned = new Set(), favorites = new Set() } = {}) {
+function classify(target, world, inventory, player = {}) {
+  const { owned = new Set(), favorites = new Set() } = player;
+  const withOdds = (card, readyPairs = []) => (!player.limited ? card : { ...card, odds: cardOdds(target, world, player, inventory, readyPairs) });
   const rule = requirementsOf(target, world);
   const base = {
     id: target.id,
@@ -174,14 +198,22 @@ function classify(target, world, inventory, { owned = new Set(), favorites = new
   };
   if (!rule.known) return { ...base, status: "unknown", missing: rule.missing };
 
-  // Ready: two of your rift dragons (two copies need a count of 2) fit.
+  // Ready: two of your rift dragons (two copies need a count of 2) fit; every pair
+  // that fits is ranked by the odds model and the best is the one to use.
+  const fitting = [];
   for (let i = 0; i < inventory.length; i += 1) {
     for (let j = i; j < inventory.length; j += 1) {
       const a = inventory[i];
       const b = inventory[j];
       if (i === j && a.count < 2) continue;
-      if (pairFits(rule, a, b)) return { ...base, status: "ready", use: [label(a), label(b)], useIds: [a.dragon.id, b.dragon.id] };
+      if (pairFits(rule, a, b)) fitting.push([a, b]);
     }
+  }
+  if (fitting.length) {
+    const card = withOdds({ ...base, status: "ready" }, fitting);
+    const top = card.odds?.pairs[0];
+    const [a, b] = top ? top.parents.map((parent) => fitting.flat().find((entry) => entry.dragon.id === parent.id && entry.trait === parent.trait)) : fitting[0];
+    return { ...card, use: [label(a), label(b)], useIds: [a.dragon.id, b.dragon.id] };
   }
 
   // Missing 1: one of yours fits, and a partner that can exist would finish it.
@@ -196,7 +228,7 @@ function classify(target, world, inventory, { owned = new Set(), favorites = new
     if (score === 0) break;
   }
   if (best) {
-    return {
+    return withOdds({
       ...base,
       status: "missing1",
       have: label(best.entry),
@@ -205,10 +237,10 @@ function classify(target, world, inventory, { owned = new Set(), favorites = new
       candidates: best.candidates,
       wrongTrait: best.wrongTrait,
       traitNote: traitNote(best.need.trait)
-    };
+    });
   }
   const traitsNeeded = [...new Set([...(rule.slots || []).map((slot) => slot.trait), ...rule.anyTraits].filter(Boolean))];
-  return { ...base, status: "missing2", traitNote: traitsNeeded.length ? traitNote(traitsNeeded.join(" / ")) : null };
+  return withOdds({ ...base, status: "missing2", traitNote: traitsNeeded.length ? traitNote(traitsNeeded.join(" / ")) : null });
 }
 
 const STATUS_RANK = { ready: 0, missing1: 1, missing2: 2, unknown: 3 };

@@ -1,4 +1,4 @@
-// Owned dragons -> the DragonVale checklist Google Sheet (DRAGONVALE_SHEET_ID).
+// Owned dragons -> the DragonVale checklist Google Sheet (each person's own, from Settings → Connections).
 //
 // The sheet has one tab per event plus "Permanent Dragons" (and "Rift Grid",
 // which holds no cell data and is never read or written). On each tab, dragons sit
@@ -29,9 +29,9 @@ class ChecklistError extends Error {
   }
 }
 
-// The checklist sheet's own client. The ID is passed explicitly ("" when unset)
-// so it can never fall back to the Work section's GOOGLE_SHEET_ID.
-const createChecklistSheets = () => createSheetsClient({ spreadsheetId: process.env.DRAGONVALE_SHEET_ID || "" });
+// The checklist sheet's own client, for one person's saved checklist sheet. The ID is
+// passed explicitly ("" when they have none) so it can never be their Work sheet.
+const createChecklistSheets = (sheetId = "") => createSheetsClient({ spreadsheetId: sheetId || "" });
 
 // "Kraka  &  Krummi " and "kraka & krummi" compare equal; so do ’ and '.
 const nameKey = (name) => String(name ?? "").normalize("NFKC").replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ").trim().toLowerCase();
@@ -193,13 +193,6 @@ function assertColumnA(cells) {
   }
 }
 
-async function assertOnlyUser(database, userId) {
-  const { rows } = await database.query("SELECT id::text AS id FROM users ORDER BY id LIMIT 2");
-  if (rows.length !== 1 || rows[0].id !== String(userId)) {
-    throw new ChecklistError("The checklist sheet is linked to the hub's only user, and this hub has more than one.");
-  }
-}
-
 // Google errors -> a plain message (never the key). A refused write usually means
 // the sheet is shared as Viewer.
 function explain(error, sheets) {
@@ -208,14 +201,14 @@ function explain(error, sheets) {
     const email = sheets.serviceAccountEmail?.();
     return new ChecklistError(`Google refused access to the checklist sheet. Share it with ${email || "the service account"} as Editor.`, 403);
   }
-  if (error.code === "not_found") return new ChecklistError("Google couldn't find the checklist sheet. Check DRAGONVALE_SHEET_ID.", 404);
+  if (error.code === "not_found") return new ChecklistError("Google couldn't find the checklist sheet. Check its link in Settings → Connections.", 404);
   if (error.code === "bad_key") return new ChecklistError(error.message, 409);
   return new ChecklistError("Google Sheets didn't answer. Try again in a minute.", 424);
 }
 
 function requireConfigured(sheets) {
   if (!sheets?.configured) {
-    throw new ChecklistError("The checklist sheet isn't set up: DRAGONVALE_SHEET_ID and GOOGLE_SERVICE_ACCOUNT_JSON_BASE64 are needed.", 409);
+    throw new ChecklistError("Your checklist sheet isn't connected. Save its link in Settings → Connections.", 409);
   }
 }
 
@@ -252,7 +245,6 @@ async function withGoogle(sheets, fn) {
 // A dry run: what a sync would write. Writes nothing anywhere.
 async function previewChecklist({ database, sheets, userId, fixes = loadChecklistFixes() }) {
   requireConfigured(sheets);
-  await assertOnlyUser(database, userId);
   const { summary } = await withGoogle(sheets, () => planChecklist({ database, sheets, userId, fixes }));
   return { dryRun: true, ...summary };
 }
@@ -261,7 +253,6 @@ async function previewChecklist({ database, sheets, userId, fixes = loadChecklis
 // preview) it refuses; an automatic sync ({ auto: true }) then just skips.
 async function syncChecklist({ database, sheets, userId, confirm = false, auto = false, fixes = loadChecklistFixes() }) {
   requireConfigured(sheets);
-  await assertOnlyUser(database, userId);
   const state = await loadState(database, userId);
   if (!state?.confirmed_at && !confirm) {
     if (auto) return { skipped: "not_confirmed" };
@@ -277,7 +268,6 @@ async function syncChecklist({ database, sheets, userId, confirm = false, auto =
 // Dragons ticked in column A that you don't own yet -> [{ id, name }]. Writes nothing.
 async function previewImport({ database, sheets, userId, fixes = loadChecklistFixes() }) {
   requireConfigured(sheets);
-  await assertOnlyUser(database, userId);
   const { inSheetNotOwned, summary } = await withGoogle(sheets, () => planChecklist({ database, sheets, userId, fixes }));
   return {
     dragons: [...inSheetNotOwned].map(([id, name]) => ({ id, name })).sort((a, b) => byName(a.name, b.name)),
@@ -288,7 +278,6 @@ async function previewImport({ database, sheets, userId, fixes = loadChecklistFi
 // Marks owned the previewed dragons that are still ticked in the sheet. Never un-owns.
 async function applyImport({ database, sheets, userId, dragonIds, fixes = loadChecklistFixes() }) {
   requireConfigured(sheets);
-  await assertOnlyUser(database, userId);
   const wanted = new Set((dragonIds || []).map(String));
   const { inSheetNotOwned } = await withGoogle(sheets, () => planChecklist({ database, sheets, userId, fixes }));
   const adding = [...inSheetNotOwned].filter(([id]) => wanted.has(id));

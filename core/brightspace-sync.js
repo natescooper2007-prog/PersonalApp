@@ -1,6 +1,7 @@
 const { fetchBrightspaceCalendar } = require("./brightspace");
 const { archiveEndedCourses, ingestCourseNames } = require("./courses");
 const { createCourseReviewer } = require("./course-review");
+const { createConnections, forEachUser } = require("./connections");
 
 const BRIGHTSPACE_LOCK_ID = 751904212;
 const HOUR = 60 * 60 * 1000;
@@ -48,9 +49,11 @@ async function removeOrphanFeedDeadline(client, userId, deadlineId) {
   );
 }
 
+// Syncs one person's feed (their own Brightspace calendar URL) into their deadlines.
 async function syncBrightspaceFeed({
   database,
-  feedUrl = process.env.BRIGHTSPACE_FEED_URL,
+  userId,
+  feedUrl,
   fetchImpl = globalThis.fetch,
   courseReviewer = createCourseReviewer(),
   logger = console,
@@ -60,12 +63,11 @@ async function syncBrightspaceFeed({
     throw new Error("A database connection is required for Brightspace sync.");
   }
 
+  if (userId === undefined || userId === null) throw new Error("Brightspace sync needs the user whose feed it is.");
+  if (!feedUrl) throw new Error("This account has no Brightspace feed saved.");
   const feed = await fetchBrightspaceCalendar(feedUrl, fetchImpl);
-  const { rows: owners } = await database.query("SELECT id, time_zone FROM users ORDER BY id LIMIT 2");
-  if (owners.length === 0) return { skipped: "no user exists yet" };
-  if (owners.length > 1) {
-    throw new Error("Brightspace sync requires exactly one user for the configured feed.");
-  }
+  const { rows: owners } = await database.query("SELECT id, time_zone FROM users WHERE id = $1 AND disabled_at IS NULL", [userId]);
+  if (owners.length === 0) return { skipped: "the account is gone or disabled" };
   // Matching, aliases and the Claude review of new names happen before the
   // deadline transaction, so a slow review never holds the sync lock.
   const ingested = await ingestCourseNames(database, owners[0].id, feed.courses, {
@@ -80,8 +82,8 @@ async function syncBrightspaceFeed({
     await client.query("BEGIN");
     inTransaction = true;
     const { rows: lockRows } = await client.query(
-      "SELECT pg_try_advisory_xact_lock($1::bigint) AS locked",
-      [BRIGHTSPACE_LOCK_ID]
+      "SELECT pg_try_advisory_xact_lock($1::int, $2::int) AS locked",
+      [BRIGHTSPACE_LOCK_ID, Number(owners[0].id)]
     );
     if (!lockRows[0]?.locked) {
       await client.query("COMMIT");
@@ -89,19 +91,7 @@ async function syncBrightspaceFeed({
       return { skipped: "another sync is running" };
     }
 
-    const { rows: users } = await client.query(
-      "SELECT id, time_zone FROM users ORDER BY id LIMIT 2"
-    );
-    if (users.length === 0) {
-      await client.query("COMMIT");
-      inTransaction = false;
-      return { skipped: "no user exists yet" };
-    }
-    if (users.length > 1) {
-      throw new Error("Brightspace sync requires exactly one user for the configured feed.");
-    }
-    const user = users[0];
-    if (String(user.id) !== String(owners[0].id)) throw new Error("The Brightspace user changed during sync.");
+    const user = owners[0];
     stats = {
       coursesAdded: ingested.stats.added,
       coursesMerged: ingested.stats.merged,
@@ -235,23 +225,42 @@ function safeErrorMessage(error, feedUrl) {
   return feedUrl ? message.split(feedUrl).join("[redacted Brightspace feed URL]") : message;
 }
 
+// One person's sync with their saved feed; the outcome is recorded on their connection.
+async function syncUserFeed({ database, connections, userId, ...options }) {
+  const connection = await connections.get(userId, "brightspace");
+  if (!connection?.secret) throw Object.assign(new Error("Save your Brightspace calendar feed first."), { status: 409 });
+  try {
+    const result = await syncBrightspaceFeed({ database, userId, feedUrl: connection.secret, ...options });
+    await connections.record(userId, "brightspace", null);
+    return result;
+  } catch (error) {
+    const message = safeErrorMessage(error, connection.secret);
+    await connections.record(userId, "brightspace", new Error(message)).catch(() => {});
+    throw Object.assign(new Error(message), { status: error.status || 502 });
+  }
+}
+
+// Hourly: everyone with a saved feed, one after another, each failure on its own.
 function startBrightspaceScheduler({
   database,
-  feedUrl = process.env.BRIGHTSPACE_FEED_URL,
+  connections = createConnections({ database }),
   intervalMs = HOUR,
-  logger = console
+  logger = console,
+  pauseMs
 } = {}) {
-  if (!feedUrl) return null;
-
   let running = false;
   const run = async () => {
     if (running) return;
     running = true;
     try {
-      const result = await syncBrightspaceFeed({ database, feedUrl });
-      logger.info("Brightspace sync completed.", result);
+      const users = await connections.usersWith("brightspace");
+      const results = await forEachUser(users, (user) => syncUserFeed({ database, connections, userId: user.id }), { pauseMs });
+      for (const { user, result, error } of results) {
+        if (error) logger.error(`Brightspace sync failed for user ${user.id}:`, error.message);
+        else logger.info(`Brightspace sync completed for user ${user.id}.`, result);
+      }
     } catch (error) {
-      logger.error("Brightspace sync failed:", safeErrorMessage(error, feedUrl));
+      logger.error("Brightspace sync failed:", error.message);
     } finally {
       running = false;
     }
@@ -260,11 +269,12 @@ function startBrightspaceScheduler({
   void run();
   const timer = setInterval(run, intervalMs);
   timer.unref();
-  return { stop: () => clearInterval(timer) };
+  return { stop: () => clearInterval(timer), run };
 }
 
 module.exports = {
   safeErrorMessage,
   startBrightspaceScheduler,
-  syncBrightspaceFeed
+  syncBrightspaceFeed,
+  syncUserFeed
 };

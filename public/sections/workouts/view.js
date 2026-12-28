@@ -91,7 +91,10 @@ function sourceChip(source) {
   return el("span", { class: `chip wk-chip-${source}` }, SOURCE_LABELS[source]);
 }
 
-function renderMain(root, { api, navigate }) {
+function renderMain(root, { api, navigate, has = () => true }) {
+  // Manual workouts and Garmin are separate features; their controls hide when off.
+  const manualOn = has("workouts.manual");
+  const garminOn = has("workouts.garmin");
   const toast = createToast();
   const state = {
     overview: null,
@@ -258,8 +261,8 @@ function renderMain(root, { api, navigate }) {
     setChildren(quickSection,
       el("div", { class: "wk-today-head" },
         el("h2", { class: "wk-today-date", id: "wk-today-heading" }, formatLocalDate(state.todayDate)),
-        el("a", { class: "button button-primary wk-log-link", href: "/workouts/log" },
-          icon("plus"), el("span", {}, "Log workout"))
+        manualOn ? el("a", { class: "button button-primary wk-log-link", href: "/workouts/log" },
+          icon("plus"), el("span", {}, "Log workout")) : null
       ),
       el("div", { class: "wk-quick-grid" },
         QUICK_KINDS.map((entry) => quickTile(entry, logs.get(entry[0])))
@@ -341,6 +344,7 @@ function renderMain(root, { api, navigate }) {
         }, "Delete")
       );
     }
+    if (!manualOn) return null;
     return el("div", { class: "wk-entry-actions" },
       el("a", { class: "button button-secondary", href: `/workouts/log/${entry.manualId}` },
         icon("edit"), el("span", {}, "Edit")),
@@ -393,7 +397,7 @@ function renderMain(root, { api, navigate }) {
           ? el("ul", { class: "wk-entry-list" }, entries.map(entryCard))
           : el("div", { class: "card wk-day-empty" },
               el("p", {}, "Nothing logged this day."),
-              el("a", { class: "button button-secondary", href: "/workouts/log" }, icon("plus"), el("span", {}, "Log workout"))
+              manualOn ? el("a", { class: "button button-secondary", href: "/workouts/log" }, icon("plus"), el("span", {}, "Log workout")) : null
             )
     );
   }
@@ -452,7 +456,7 @@ function renderMain(root, { api, navigate }) {
         el("div", { class: "card wk-garmin-card" },
           el("div", { class: "wk-garmin-text" },
             el("strong", {}, "Garmin"),
-            el("span", { class: "muted" }, "Not set up. Add GARMIN_API_KEY to the server.")
+            el("span", { class: "muted" }, "Not connected. ", el("a", { href: "/settings/connections" }, "Add your Garmin key in Settings"), ".")
           )
         )
       );
@@ -512,8 +516,8 @@ function renderMain(root, { api, navigate }) {
       drawQuickLog();
       drawSince();
       drawHistory();
-      drawGarmin();
-      root.replaceChildren(quickSection, sinceSection, historySection, garminSection, toast.node);
+      if (garminOn) drawGarmin();
+      root.replaceChildren(...[quickSection, sinceSection, historySection, garminOn ? garminSection : null, toast.node].filter(Boolean));
       if (isDateString(requested)) {
         historySection.querySelector(".wk-day-panel")?.scrollIntoView({ block: "start" });
       }

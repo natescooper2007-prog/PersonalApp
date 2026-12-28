@@ -2,6 +2,7 @@
 // sync ingestion (with the Claude review) and the term-based auto-archive.
 // Every query is scoped to one user_id.
 const { localDate } = require("./time");
+const { FeatureOffError, useClaude } = require("./claude-usage");
 
 const COURSE_LOCK_ID = 751904213;
 const STATUS_RANK = { active: 0, archived: 1, trashed: 2 };
@@ -465,12 +466,17 @@ async function ingestCourseNames(database, userId, names, { reviewer = null, log
   }));
   if ((newEntries.length || pendingReview.length) && reviewer) {
     try {
+      // Counts toward the monthly Claude cap; over the cap, the review waits like any failure.
+      await useClaude(database, userId, "course_review");
       decisions = await reviewer({
         review: [...newEntries, ...pendingReview.map(reviewEntry)],
         context: snapshot.filter((course) => !course.needs_review).map(reviewEntry)
       });
     } catch (error) {
-      logger.error("Course review failed; new courses stay active until the next sync.", error.status || error.message);
+      // Brightspace and Google Calendar both off: no review, by design.
+      if (!(error instanceof FeatureOffError)) {
+        logger.error("Course review failed; new courses stay active until the next sync.", error.status || error.message);
+      }
     }
   }
 

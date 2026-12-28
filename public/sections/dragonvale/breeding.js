@@ -4,6 +4,7 @@
 // "Moved to My dragons" card offers Undo for a day.
 import { el } from "../../js/ui.js";
 import { icon } from "../../js/icons.js";
+import { pairRow } from "./odds.js";
 import { API, BASE, availabilityTag, createToast, dragonNameInput, errorBox, loading, ownedChip, prefs, segmented, setChildren, starButton } from "./common.js";
 
 const COMMIT_URL = `${API}/breeding/commit`;
@@ -162,6 +163,9 @@ export async function render(root, { api, setTitle, setBack }) {
           el("span", { class: "dv-child-name" }, entry.name),
           el("span", { class: "dv-combo-tags" },
             availabilityTag(entry.availability, { short: true }),
+            entry.percent ? el("span", { class: "dv-tag", title: "The wiki's base odds: an estimate" }, `≈ ${entry.percent}`) : null,
+            entry.cave && entry.cave !== "Normal" ? el("span", { class: "dv-tag" }, `${entry.cave === "Coop" ? "Co-op" : entry.cave} cave`) : null,
+            ...(entry.notes || []).map((note) => el("span", { class: "dv-tag" }, note)),
             entry.owned ? ownedChip() : null,
             entry.onList ? el("span", { class: "dv-tag" }, "On your list") : null))));
   }
@@ -170,7 +174,7 @@ export async function render(root, { api, setTitle, setBack }) {
   function pairResults() {
     const { result, error } = state.pair;
     if (error) return errorBox(error);
-    if (!result) return el("p", { class: "muted dv-hint" }, "If the wiki names these two as the parents of a dragon, it's picked for you. Otherwise you get everything they can breed right now.");
+    if (!result) return el("p", { class: "muted dv-hint" }, "If the wiki names these two as the parents of a dragon, it's picked for you. Otherwise you get everything they can breed right now, by the wiki's breeding rules.");
     const [first, second] = result.parents;
     const all = [...result.exact, ...result.possible];
     const chosen = () => all.find((entry) => entry.id === state.pair.selected) || null;
@@ -187,6 +191,11 @@ export async function render(root, { api, setTitle, setBack }) {
       setChildren(addChild, icon("plus"), pick ? `Add ${pick.name}` : "Pick a dragon to add");
     };
     drawAddChild();
+    if (result.cannotBreed) {
+      return el("div", { class: "dv-pair-results", "aria-live": "polite" },
+        el("p", { class: "dv-pair-title" }, `${first.name} + ${second.name}`),
+        el("p", { class: "dv-hint" }, "These two can't breed together (opposite primaries, or a dragon that can't be a parent)."));
+    }
     return el("div", { class: "dv-pair-results", "aria-live": "polite" },
       el("p", { class: "dv-pair-title" }, `${first.name} + ${second.name}`),
       result.exactNotNow.length
@@ -210,6 +219,7 @@ export async function render(root, { api, setTitle, setBack }) {
         ? el("p", { class: "muted dv-hint" }, `Showing the first ${result.possible.length}.`)
         : null,
       !all.length ? el("p", { class: "muted dv-hint" }, "Nothing these two can breed is available right now.") : null,
+      all.length ? el("p", { class: "muted dv-hint" }, `≈ chances are estimates: ${result.assumptions} Dragons that need a trait aren't listed here; see Rift breeding.`) : null,
       all.length ? addChild : null);
   }
 
@@ -274,7 +284,10 @@ export async function render(root, { api, setTitle, setBack }) {
         el("label", { class: "dv-got" }, box, el("span", { class: "dv-got-text" }, "Got it")),
         el("div", { class: "dv-combo-copy" },
           el("a", { class: "dv-combo-name", href: `${BASE}/dragon/${entry.dragon.id}` }, entry.dragon.name),
-          el("span", { class: "dv-combo-parents" }, parents),
+          entry.odds && !entry.odds.invalid
+            ? pairRow(api, { parents: [{ id: entry.odds.a, name: entry.parentA }, { id: entry.odds.b, name: entry.parentB }], percent: entry.odds.percent, cave: entry.odds.cave }, { targetId: entry.dragon.id })
+            : el("span", { class: "dv-combo-parents" }, parents),
+          entry.odds?.invalid ? el("span", { class: "dv-rift-note" }, `By the wiki's rules these two can't hatch ${entry.dragon.name}.`) : null,
           entry.lines.length ? el("span", { class: "dv-combo-lines" }, entry.lines.join(" ")) : null,
           el("span", { class: "dv-combo-tags" },
             entry.pathStep ? el("span", { class: "dv-tag" }, `Path step ${entry.pathStep}`) : null,

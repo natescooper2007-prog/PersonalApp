@@ -6,7 +6,8 @@ import { icon } from "../../js/icons.js";
 import {
   API, BASE, availabilityTag, badge, createToast, dragonNameInput, elementChips, errorBox, loading, ownedChip, setChildren, starButton, traitWords
 } from "./common.js";
-import { gotItControl, gotItToast, riftRequirement, riftStatus, statusPill } from "./rift-card.js";
+import { gotItControl, gotItToast, riftOdds, riftRequirement, riftStatus, statusPill } from "./rift-card.js";
+import { oddsBlock } from "./odds.js";
 
 export async function render(root, { api, setTitle, setBack, navigate }, [dragonId]) {
   const sectionId = new URLSearchParams(location.search).get("section");
@@ -91,7 +92,7 @@ export async function render(root, { api, setTitle, setBack, navigate }, [dragon
         el("h3", { id: "dv-rift-title", class: "dv-card-title" }, "Rift"),
         card ? statusPill(card.status) : null),
       el("p", { class: "dv-rift-line" }, `Can have ${traitWords(traits)}.`),
-      card ? [riftRequirement(card), riftStatus(card)] : null,
+      card ? [riftRequirement(card), riftStatus(card), riftOdds(api, card)] : null,
       el("p", { class: "dv-rift-line" }, el("strong", {}, "In your Rift: "),
         inRift.length ? inRift.map((entry) => `${entry.trait || "no trait"} ×${entry.count}`).join(", ") : "none"),
       el("div", { class: "dv-row-buttons" },
@@ -142,7 +143,11 @@ export async function render(root, { api, setTitle, setBack, navigate }, [dragon
       el("section", { class: "card dv-combo", "aria-labelledby": "dv-combo-title" },
         el("h3", { id: "dv-combo-title", class: "dv-card-title" }, "Breeding"),
         el("ul", { class: "dv-lines" }, combo.lines.map((line) => el("li", {}, line))),
-        suggestion
+        combo.odds?.best
+          ? el("div", { class: "dv-suggestion" },
+            el("p", { class: "dv-suggestion-label" }, "Best pairs by chance"),
+            oddsBlock(api, combo.odds, { targetId: dragon.id }))
+          : suggestion
           ? el("div", { class: "dv-suggestion" },
             el("p", { class: "dv-suggestion-label" }, "Suggested pair"),
             el("p", { class: "dv-pair" },

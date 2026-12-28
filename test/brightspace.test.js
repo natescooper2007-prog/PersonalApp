@@ -108,6 +108,7 @@ test("Brightspace sync updates only its own rows and preserves matching manual r
 
   const result = await syncBrightspaceFeed({
     database,
+    userId: user.id,
     feedUrl: FEED_URL,
     courseReviewer: null,
     now: () => new Date("2026-12-18T12:00:00Z"),
@@ -150,6 +151,7 @@ test("Brightspace sync adds discovered courses for the existing class dropdown",
   const user = await createUser(database);
   const sync = () => syncBrightspaceFeed({
     database,
+    userId: user.id,
     feedUrl: FEED_URL,
     courseReviewer: null,
     fetchImpl: feedFetch(calendar(event({
@@ -183,6 +185,7 @@ test("a failed Brightspace fetch never connects or reconciles stored deadlines",
   await assert.rejects(
     syncBrightspaceFeed({
       database,
+      userId: "1",
       feedUrl: "https://brightspace.example.test/calendar.ics",
       fetchImpl: async () => ({ ok: false, status: 503 })
     }),

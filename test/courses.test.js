@@ -192,6 +192,7 @@ test("re-sync never re-creates archived, trashed, merged or deleted courses", as
 
   const sync = () => syncBrightspaceFeed({
     database,
+    userId: user.id,
     feedUrl: "https://brightspace.example.test/feed.ics",
     courseReviewer: stubReviewer(() => assert.fail("nothing new should reach the review")),
     now: () => NOW,

@@ -7,7 +7,7 @@ import { icon } from "../../js/icons.js";
 import {
   API, BASE, createToast, errorBox, keep, loading, ownedChip, rememberScroll, searchBox, segmented, setChildren, starButton
 } from "./common.js";
-import { gotItControl, gotItToast, riftRequirement, riftStatus, statusPill } from "./rift-card.js";
+import { gotItControl, gotItToast, riftOdds, riftRequirement, riftStatus, statusPill } from "./rift-card.js";
 
 const SHOW = [["all", "All"], ["ready", "Ready"], ["missing1", "Missing 1"], ["favorites", "Favorites"]];
 const NO_ALIGNMENT = "__none";
@@ -89,6 +89,7 @@ export async function render(root, { api, setTitle, setBack }) {
       el("p", { class: "dv-rift-sub" }, statusPill(card.status), card.owned ? ownedChip() : null),
       riftRequirement(card),
       riftStatus(card),
+      riftOdds(api, card),
       gotItControl({
         api, card, toast,
         busy: () => state.busy,

@@ -4,10 +4,9 @@
 const { ensureTab, mirrorRows } = require("./sheet-mirror");
 const { STATUSES, WORK_MODES } = require("./work-applications");
 const { dateKindLabel, statusLabel, workModeLabel } = require("./work-applications");
-const { assertOnlyUser } = require("./work-sync");
 const { localDate } = require("./time");
 
-const APPS_TAB = () => process.env.WORK_APPLICATIONS_TAB || "Applications";
+const APPS_TAB = (sheets) => sheets?.tabs?.applications || "Applications";
 const DELETED = "Deleted in app";
 const ROLE_LABELS = { referred: "referred me", recruiter: "recruiter", interviewer: "interviewer", other: "contact" };
 
@@ -88,14 +87,13 @@ const LAYOUT = {
   }
 };
 
-const ensureApplicationsTab = (sheets) => ensureTab(sheets, APPS_TAB(), COLUMNS, LAYOUT);
+const ensureApplicationsTab = (sheets) => ensureTab(sheets, APPS_TAB(sheets), COLUMNS, LAYOUT);
 
 async function mirrorApplications({ database, sheets, userId, timeZone, today }) {
-  await assertOnlyUser(database, userId);
   const apps = await loadApplications(database, userId, today);
   const result = await mirrorRows({
     sheets,
-    tabName: APPS_TAB(),
+    tabName: APPS_TAB(sheets),
     columns: COLUMNS,
     rows: apps.map((app) => cellsFor(app, timeZone)),
     deleted: { column: "status", value: DELETED },
