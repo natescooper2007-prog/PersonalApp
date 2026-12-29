@@ -9,7 +9,7 @@
 //     its key it's reported as stale on the Rules page instead of being guessed at;
 //   - unsorted rows whose key changed are sorted again by the person's rules and the obvious list.
 // Everything is per person (userId); nothing is shared.
-const { keyFor } = require("./budget-csv");
+const { keyFor } = require("./budget-formats");
 const { KEY_VERSION } = require("./budget-normalize");
 const { classify } = require("./budget-classify");
 

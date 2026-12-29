@@ -2,14 +2,14 @@
 // hand, by matching each CSV purchase's amount to an amount in the tab.
 //   matched    the amount is in exactly one of the person's categories in the tab, and the
 //              tab has it at least as often as the CSV does
-//   ambiguous  the amount is in several categories, or more CSV purchases have it than
-//              the tab does, or the same merchant matched two categories: To classify,
+//   ambiguous  the amount is in several categories, or more CSV purchases (in any of the
+//              person's accounts) have it than the tab does, or the same merchant matched two categories: To classify,
 //              with the candidate categories shown
 //   unmatched  the amount isn't in the tab (or only in a column that isn't a category)
 // Rules come only from merchants whose matches all agree. Nothing is saved here.
 
-// transactions: [{ id, merchantKey, amountCents, date, description }] (the tab's months,
-// purchases only); columns: readMonthTab(); categories: [{ id, name }];
+// transactions: [{ id, accountId, merchantKey, amountCents, date, description }] (the tab's
+// months, purchases from every account); columns: readMonthTab(); categories: [{ id, name }];
 // rules: Map(merchantKey -> categoryId) the person already has.
 function bootstrapReport({ transactions, columns, categories, rules = new Map() }) {
   const byName = new Map(categories.map((category) => [category.name.trim().toLowerCase(), category]));
@@ -31,7 +31,11 @@ function bootstrapReport({ transactions, columns, categories, rules = new Map() 
     }
   }
   const csvCount = new Map();
-  for (const t of transactions) csvCount.set(t.amountCents, (csvCount.get(t.amountCents) || 0) + 1);
+  const accountsWith = new Map(); // amount -> the accounts that have a purchase of it
+  for (const t of transactions) {
+    csvCount.set(t.amountCents, (csvCount.get(t.amountCents) || 0) + 1);
+    accountsWith.set(t.amountCents, new Set([...(accountsWith.get(t.amountCents) || []), String(t.accountId ?? "")]));
+  }
 
   const matched = [];
   const ambiguous = [];
@@ -45,7 +49,10 @@ function bootstrapReport({ transactions, columns, categories, rules = new Map() 
     const ids = [...counts.keys()];
     const times = [...counts.values()].reduce((a, b) => a + b, 0);
     if (ids.length > 1) ambiguous.push({ ...t, candidates: ids, reason: "This amount is in more than one category" });
-    else if (csvCount.get(t.amountCents) > times) ambiguous.push({ ...t, candidates: ids, reason: "More purchases have this amount than the tab does" });
+    else if (csvCount.get(t.amountCents) > times) {
+      const reason = accountsWith.get(t.amountCents).size > 1 ? "Purchases in more than one of your accounts have this amount" : "More purchases have this amount than the tab does";
+      ambiguous.push({ ...t, candidates: ids, reason });
+    }
     else matched.push({ ...t, categoryId: ids[0] });
   }
 

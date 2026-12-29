@@ -9,7 +9,8 @@ const { rekey } = require("./budget-rekey");
 const TX_COLUMNS = `t.id::text AS id, t.local_date::text AS local_date, t.description, t.merchant_key, t.bank_kind,
   t.amount_cents, t.occurrence, t.e_transfer, t.bucket, t.excluded_reason, t.category_id::text AS category_id,
   t.classified_by, t.needs_check, t.candidate_ids::text[] AS candidate_ids, t.sheet_category, t.category_changed_at,
-  t.synced_at, t.conflict_category, t.updated_at, t.import_id::text AS import_id, t.paired_id::text AS paired_id`;
+  t.synced_at, t.conflict_category, t.updated_at, t.import_id::text AS import_id, t.paired_id::text AS paired_id,
+  t.account_id::text AS account_id, t.location_text`;
 
 // SQL for the version of a merchant key ($1 = user): the newest of the person's rows that
 // have it, so a rule made from a row imported before a key change can follow it later.
@@ -50,9 +51,23 @@ async function settingsOf(db, userId) {
   return rows[0];
 }
 
-// A parsed statement -> new rows (duplicates skipped), sorted by the person's rules and the
-// obvious-merchants list. Returns the counts and the new rows' ids.
-async function importStatement(db, userId, statement, { autoExcludeETransfers = false } = {}) {
+// The card's last 4 from a statement against the account's: the first upload sets them, a
+// different card later is imported but warned about. -> { set, warning }
+function cardCheck(account, cardLast4 = []) {
+  if (!cardLast4.length) return { set: null, warning: null };
+  if (cardLast4.length > 1) return { set: null, warning: `This file has ${cardLast4.length} different cards on it. Check it's the right account.` };
+  const [last4] = cardLast4;
+  if (!account.last4) return { set: last4, warning: null };
+  if (account.last4 !== last4) return { set: null, warning: `This file is for a card ending ${last4}, but “${account.name}” is the card ending ${account.last4}. Check it's the right account.` };
+  return { set: null, warning: null };
+}
+
+// A parsed statement -> new rows in one account (duplicates in that account skipped), sorted
+// by the person's rules (from every account) and the obvious-merchants list. Returns the
+// counts and the new rows' ids. account = { id, name, last4 }, already checked as theirs.
+async function importStatement(db, userId, statement, { autoExcludeETransfers = false, account } = {}) {
+  if (!account?.id) throw Object.assign(new Error("Choose an account for this file."), { status: 400 });
+  const card = cardCheck(account, statement.cardLast4);
   const categories = await categoriesOf(db, userId);
   const rules = await rulesOf(db, userId);
   const byDefault = byDefaultOf(categories);
@@ -61,11 +76,14 @@ async function importStatement(db, userId, statement, { autoExcludeETransfers = 
   try {
     await client.query("BEGIN");
     const { rows: [made] } = await client.query(
-      `INSERT INTO budget_imports (user_id, format, rows_read, first_date, last_date)
-       VALUES ($1, $2, $3, $4, $5) RETURNING id::text AS id`,
-      [userId, statement.format, statement.transactions.length, dates[0] || null, dates[dates.length - 1] || null]
+      `INSERT INTO budget_imports (user_id, account_id, format, rows_read, first_date, last_date)
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id::text AS id`,
+      [userId, account.id, statement.format, statement.transactions.length, dates[0] || null, dates[dates.length - 1] || null]
     );
-    const columns = { date: [], description: [], text: [], key: [], kind: [], amount: [], occurrence: [], eTransfer: [], bucket: [], reason: [], category: [], by: [] };
+    if (card.set) {
+      await client.query("UPDATE budget_accounts SET last4 = $3 WHERE user_id = $1 AND id = $2 AND last4 IS NULL", [userId, account.id, card.set]);
+    }
+    const columns = { date: [], description: [], text: [], key: [], kind: [], amount: [], occurrence: [], eTransfer: [], bucket: [], reason: [], category: [], by: [], location: [] };
     for (const t of statement.transactions) {
       let bucket = t.bucket;
       let reason = t.excludedReason;
@@ -86,20 +104,23 @@ async function importStatement(db, userId, statement, { autoExcludeETransfers = 
       columns.reason.push(reason);
       columns.category.push(sorted ? sorted.categoryId : null);
       columns.by.push(sorted ? sorted.classifiedBy : null);
+      columns.location.push(t.locationText || null);
     }
     const { rows: returned } = await client.query(
       `INSERT INTO budget_transactions (user_id, import_id, local_date, description, merchant_key, bank_kind, amount_cents,
-         occurrence, e_transfer, bucket, excluded_reason, category_id, classified_by, category_changed_at, merchant_text, key_version)
-       SELECT $1, $2, d, descr, k, kind, amount, occ, et, b, r, c, cb, CASE WHEN c IS NULL THEN NULL ELSE NOW() END, mt, $15
+         occurrence, e_transfer, bucket, excluded_reason, category_id, classified_by, category_changed_at, merchant_text, key_version,
+         account_id, location_text)
+       SELECT $1, $2, d, descr, k, kind, amount, occ, et, b, r, c, cb, CASE WHEN c IS NULL THEN NULL ELSE NOW() END, mt, $15, $16, loc
        FROM unnest($3::date[], $4::text[], $5::text[], $6::text[], $7::int[], $8::smallint[], $9::boolean[], $10::text[],
-         $11::text[], $12::bigint[], $13::text[], $14::text[]) AS x(d, descr, k, kind, amount, occ, et, b, r, c, cb, mt)
-       ON CONFLICT (user_id, local_date, description, amount_cents, occurrence) DO UPDATE
+         $11::text[], $12::bigint[], $13::text[], $14::text[], $17::text[]) AS x(d, descr, k, kind, amount, occ, et, b, r, c, cb, mt, loc)
+       ON CONFLICT (user_id, account_id, local_date, description, amount_cents, occurrence) DO UPDATE
          SET merchant_text = EXCLUDED.merchant_text, import_id = EXCLUDED.import_id
          WHERE budget_transactions.merchant_text IS NULL AND EXCLUDED.merchant_text IS NOT NULL
            AND budget_transactions.key_version < EXCLUDED.key_version
        RETURNING id::text AS id, bucket, (xmax = 0) AS inserted`,
       [userId, made.id, columns.date, columns.description, columns.key, columns.kind, columns.amount, columns.occurrence,
-        columns.eTransfer, columns.bucket, columns.reason, columns.category, columns.by, columns.text, KEY_VERSION]
+        columns.eTransfer, columns.bucket, columns.reason, columns.category, columns.by, columns.text, KEY_VERSION,
+        account.id, columns.location]
     );
     // A row already here from before merchant text was saved gets its text (not counted as
     // added); then every row from an older key version gets its new key, and rules follow.
@@ -115,7 +136,7 @@ async function importStatement(db, userId, statement, { autoExcludeETransfers = 
     return {
       importId: made.id, read: statement.transactions.length, added: added.length,
       duplicates: statement.transactions.length - added.length, excluded, rekeyed, rulesMoved, reversed,
-      ids: added.map((row) => row.id)
+      ids: added.map((row) => row.id), cardWarning: card.warning, last4Set: card.set
     };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});
@@ -172,14 +193,16 @@ async function setOne(db, userId, id, categoryId, { by = "manual" } = {}) {
 }
 
 // Holds and their reversals, over all of the person's rows (a hold and its reversal can be
-// in two imports): both excluded as 'reversed', each pointing at the other. -> pairs made.
+// in two imports), within one account: both excluded as 'reversed', each pointing at the
+// other. -> pairs made.
 async function pairReversals(db, userId) {
   const { rows } = await db.query(
-    `SELECT id::text AS id, local_date::text AS date, merchant_key, bank_kind, amount_cents, bucket, classified_by, no_pair
+    `SELECT id::text AS id, local_date::text AS date, merchant_key, bank_kind, amount_cents, bucket, classified_by, no_pair,
+       account_id::text AS account_id
      FROM budget_transactions WHERE user_id = $1 AND bucket = 'purchase' AND merchant_key <> '' AND NOT no_pair
        AND classified_by IS DISTINCT FROM 'manual'`, [userId]);
   const pairs = findReversals(rows.map((r) => ({
-    id: r.id, date: r.date, merchantKey: r.merchant_key, bankKind: r.bank_kind, amountCents: r.amount_cents,
+    id: r.id, accountId: r.account_id, date: r.date, merchantKey: r.merchant_key, bankKind: r.bank_kind, amountCents: r.amount_cents,
     bucket: r.bucket, classifiedBy: r.classified_by, noPair: r.no_pair
   })));
   if (!pairs.length) return 0;
@@ -295,6 +318,6 @@ async function suggest(db, userId, { suggester, useClaude, ids = null }) {
 }
 
 module.exports = {
-  pairReversals,
+  cardCheck, pairReversals,
   TX_COLUMNS, applyAlways, byDefaultOf, categoriesOf, ensureSetup, importStatement, resortKey, rulesOf, setExcluded, setOne, settingsOf, suggest
 };

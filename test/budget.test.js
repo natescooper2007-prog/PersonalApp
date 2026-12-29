@@ -9,7 +9,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { PASSWORD, giveEverything, sections, start } = require("./helpers/app");
 const { fakeSheets } = require("./helpers/fake-budget-sheets");
-const { readStatement, parseCsv, BudgetCsvError } = require("../core/budget-csv");
+const { parseCsv } = require("../core/budget-csv");
+const { BudgetCsvError, FORMATS, detect, readStatement } = require("../core/budget-formats");
 const { KEY_VERSION, merchantKey, cleanDescription } = require("../core/budget-normalize");
 const { obviousDefault, alwaysAsk, canAutoApply, OBVIOUS } = require("../core/budget-classify");
 const { bootstrapReport, ruleFlags } = require("../core/budget-bootstrap");
@@ -22,6 +23,11 @@ const FIXTURE = fs.readFileSync(path.join(__dirname, "fixtures", "scotiabank-sam
 // The real export's row shapes, invented amounts and names: a title line before the header,
 // Uber services, older rows with no card prefix, cities glued onto the name, holds.
 const SHAPES = fs.readFileSync(path.join(__dirname, "fixtures", "scotiabank-shapes.csv"), "utf8");
+// The Visa export, invented values in the real shapes: a title line, then the header; a hold
+// and its reversal, a same-day repeat, card payments, the fee, cash back, a pending row, $0.00.
+// CARD_RECENT is a shorter export of the same card whose rows are all in CARD too.
+const CARD = fs.readFileSync(path.join(__dirname, "fixtures", "scotia-credit-sample.csv"), "utf8");
+const CARD_RECENT = fs.readFileSync(path.join(__dirname, "fixtures", "scotia-credit-recent.csv"), "utf8");
 const HEADER = "Filter,Date,Description,Sub-description,Type of Transaction,Amount,Balance";
 const SHEET_ID = "test-budget-sheet-id-0123456789";
 
@@ -41,6 +47,20 @@ async function budgetApp(t, { sheets = new Map(), suggester = null } = {}) {
   return start(t, { sections: budgetSections });
 }
 
+// The person's account with that name (made the first time), and a file uploaded to it.
+async function accountFor(browser, name = "Scotia chequing", format = "scotia-debit") {
+  const list = await browser.get("/api/budget/accounts");
+  assert.equal(list.status, 200, list.text);
+  const found = list.body.accounts.find((a) => a.name === name);
+  if (found) return found.id;
+  const made = await browser.post("/api/budget/accounts", { name, format });
+  assert.equal(made.status, 201, made.text);
+  return made.body.account.id;
+}
+async function uploadCsv(browser, text, { name, format } = {}) {
+  return browser.upload(`/api/budget/imports?account=${await accountFor(browser, name, format)}`, text);
+}
+
 const page = async (browser, month = "2026-08") => {
   const response = await browser.get(`/api/budget?month=${month}`);
   assert.equal(response.status, 200, response.text);
@@ -56,7 +76,7 @@ const allRows = (data) => [
 
 test("CSV: the export's columns, BOM and CRLF; purchases, refunds as negatives, transfers excluded; no long digit runs", () => {
   const { format, transactions, skipped } = readStatement(FIXTURE);
-  assert.equal(format, "scotia_chequing");
+  assert.equal(format, "scotia-debit");
   assert.equal(transactions.length, 24);
   assert.deepEqual(skipped, []);
   const by = (key) => transactions.filter((tx) => tx.merchantKey === key);
@@ -65,9 +85,10 @@ test("CSV: the export's columns, BOM and CRLF; purchases, refunds as negatives, 
   assert.deepEqual(by("UBER TRIP").map((tx) => tx.amountCents).sort((a, b) => a - b), [-315, 715], "a correction is a refund");
   const reasons = Object.fromEntries(transactions.filter((tx) => tx.bucket === "excluded").map((tx) => [tx.bankKind, tx.excludedReason]));
   assert.deepEqual(reasons, {
-    "crd. card bill payment": "card_payment", deposit: "income", "customer transfer cr.": "transfer", "customer transfer dr.": "transfer",
+    "crd. card bill payment": "card_payment", deposit: "income", "customer transfer cr.": "transfer", "customer transfer dr.": "card_payment",
     "abm withdrawal": "cash", "service charge": "bank_fee", interest: "interest"
   });
+  assert.equal(transactions.find((tx) => tx.description.startsWith("Mb-Credit Card/Loc Pay")).excludedReason, "card_payment", "paying the Visa from chequing");
   const eTransfer = transactions.find((tx) => tx.eTransfer);
   assert.equal(eTransfer.bucket, "purchase");
   assert.equal(eTransfer.merchantKey, "", "an e-transfer has no merchant to learn");
@@ -168,7 +189,7 @@ test("bootstrap matcher: one category = a rule; several, too many, or a merchant
 
 test("real export shapes: title line, quoted commas, $0.00 rows, blank sub-description, Pc transfers, returned e-transfers", () => {
   const { format, transactions, skipped, ignored } = readStatement(SHAPES);
-  assert.equal(format, "scotia_chequing", "the header is found after the title line");
+  assert.equal(format, "scotia-debit", "the header is found after the title line");
   assert.deepEqual(skipped, []);
   assert.equal(ignored, 1, "the $0.00 service charge is ignored");
   assert.equal(transactions.length, 24);
@@ -273,7 +294,7 @@ test("key versions: old keys follow moves across versions; a split store keeps e
 test("import: rules and obvious merchants sort, the rest goes to To classify; re-importing adds nothing", async (t) => {
   const { owner } = await budgetApp(t);
   const ann = await owner();
-  const first = await ann.upload("/api/budget/imports", FIXTURE);
+  const first = await uploadCsv(ann, FIXTURE);
   assert.equal(first.status, 201, first.text);
   assert.equal(first.body.import.added, 24);
   assert.equal(first.body.import.excluded, 7);
@@ -288,19 +309,19 @@ test("import: rules and obvious merchants sort, the rest goes to To classify; re
   assert.equal(data.totals.totalCents, 1100, "only classified purchases count (laundry 7.00 + the ride after its partial refund 4.00)");
   assert.equal(data.excluded.length, 6, "interest is in September");
 
-  const again = await ann.upload("/api/budget/imports", FIXTURE);
+  const again = await uploadCsv(ann, FIXTURE);
   assert.deepEqual([again.body.import.added, again.body.import.duplicates], [0, 24]);
   // A later file with the laundry three times that day: the third is new.
   const later = csv([["2026-08-05", "pos purchase", ["Coinamatic-1234 Rue Test", "Montr"], "-3.50"], ["2026-08-05", "pos purchase", ["Coinamatic-1234 Rue Test", "Montr"], "-3.50"], ["2026-08-05", "pos purchase", ["Coinamatic-1234 Rue Test", "Montr"], "-3.50"]]);
-  assert.equal((await ann.upload("/api/budget/imports", later)).body.import.added, 1);
-  assert.equal((await ann.upload("/api/budget/imports", "Date,Amount\n2026-01-01,5")).status, 400);
+  assert.equal((await uploadCsv(ann, later)).body.import.added, 1);
+  assert.equal((await uploadCsv(ann, "Date,Amount\n2026-01-01,5")).status, 400);
   assert.equal((await ann.post("/api/budget/imports", {})).status, 400);
 });
 
 test("classifying: Always remembers the merchant (and wins over the obvious list), Just this doesn't; renaming turns the obvious list off", async (t) => {
   const { owner, database } = await budgetApp(t);
   const ann = await owner();
-  await ann.upload("/api/budget/imports", FIXTURE);
+  await uploadCsv(ann, FIXTURE);
   let data = await page(ann);
   const eatingOut = categoryId(data, "Eating Out");
   const drinks = categoryId(data, "Drinks");
@@ -323,14 +344,14 @@ test("classifying: Always remembers the merchant (and wins over the obvious list
   const spotifyRow = sept.categories.find((c) => c.name === "Subscriptions").transactions[0];
   assert.equal(spotifyRow.classifiedBy, "obvious");
   await ann.post(`/api/budget/transactions/${spotifyRow.id}/category`, { categoryId: drinks, scope: "always" });
-  await ann.upload("/api/budget/imports", csv([["2026-10-03", "pos purchase", ["Opos Spotify P9876ZYXW", "Stock"], "-11.99"]]));
+  await uploadCsv(ann, csv([["2026-10-03", "pos purchase", ["Opos Spotify P9876ZYXW", "Stock"], "-11.99"]]));
   const oct = await page(ann, "2026-10");
   assert.deepEqual(oct.categories.find((c) => c.name === "Drinks").transactions.map((tx) => [tx.merchantKey, tx.classifiedBy]), [["SPOTIFY", "rule"]]);
 
   // Renaming Laundry makes it the person's own: the obvious list stops filling it.
   const laundry = categoryId(data, "Laundry");
   assert.equal((await ann.patch(`/api/budget/categories/${laundry}`, { name: "Wash" })).status, 200);
-  await ann.upload("/api/budget/imports", csv([["2026-10-04", "pos purchase", ["Coinamatic-9999 Rue Autre", "Montr"], "-3.75"]]));
+  await uploadCsv(ann, csv([["2026-10-04", "pos purchase", ["Coinamatic-9999 Rue Autre", "Montr"], "-3.75"]]));
   assert.ok((await page(ann, "2026-10")).toClassify.some((g) => g.merchantKey === "COINAMATIC"));
 
   // Rules screen: change one, delete one (its rows go back to the obvious list or To classify).
@@ -358,7 +379,7 @@ test("classifying: Always remembers the merchant (and wins over the obvious list
 test("e-transfers: bulk exclude per import, the auto-exclude setting, and any one can be moved into a category", async (t) => {
   const { owner } = await budgetApp(t);
   const ann = await owner();
-  await ann.upload("/api/budget/imports", FIXTURE);
+  await uploadCsv(ann, FIXTURE);
   let data = await page(ann);
   assert.equal(data.latestImport.openETransfers, 1);
   assert.equal((await ann.post(`/api/budget/imports/${data.latestImport.id}/exclude-e-transfers`, {})).body.excluded, 1);
@@ -372,7 +393,7 @@ test("e-transfers: bulk exclude per import, the auto-exclude setting, and any on
   // The setting, off by default.
   assert.equal(data.settings.autoExcludeETransfers, false);
   await ann.put("/api/budget/settings", { autoExcludeETransfers: true });
-  await ann.upload("/api/budget/imports", csv([["2026-10-05", "withdrawal", "Free Interac E-Transfer ", "-25.00"]]));
+  await uploadCsv(ann, csv([["2026-10-05", "withdrawal", "Free Interac E-Transfer ", "-25.00"]]));
   const oct = await page(ann, "2026-10");
   assert.equal(oct.excluded.filter((tx) => tx.eTransfer).length, 1);
   assert.equal(oct.toClassifySingle.length, 0);
@@ -403,7 +424,7 @@ test("Claude suggestions: only keys, amounts and categories sent; a certain answ
   });
   const { owner, database } = await budgetApp(t, { suggester });
   const ann = await owner();
-  const made = await ann.upload("/api/budget/imports", FIXTURE);
+  const made = await uploadCsv(ann, FIXTURE);
   assert.equal(made.body.suggestionsError, null);
   assert.equal(made.body.import.suggested, 1);
   assert.equal(sent.length, 1, "one call per import");
@@ -423,7 +444,7 @@ test("Claude suggestions: only keys, amounts and categories sent; a certain answ
   assert.equal((await ann.post(`/api/budget/transactions/${data.checkThese[0].id}/confirm`, {})).status, 200);
   assert.deepEqual((await ann.get("/api/budget/rules")).body.rules.map((r) => r.merchantKey), ["TEST FITNESS CLUB INC"]);
   // Asked once: a second import with the same merchants doesn't call again.
-  await ann.upload("/api/budget/imports", csv([["2026-10-06", "pos purchase", ["Apos Fake Bistro Plateau", "Montr"], "-9.00"]]));
+  await uploadCsv(ann, csv([["2026-10-06", "pos purchase", ["Apos Fake Bistro Plateau", "Montr"], "-9.00"]]));
   assert.equal(sent.length, 1);
 });
 
@@ -445,7 +466,7 @@ test("bootstrap: reads the hand-filled tab, shows matched / ambiguous / unmatche
   const ann = await owner();
   sheets.set(ann.id, sheet);
   assert.equal((await ann.put("/api/settings/connections/budget_sheet", { sheetId: SHEET_ID, startMonth: "2026-08" })).status, 200);
-  await ann.upload("/api/budget/imports", FIXTURE);
+  await uploadCsv(ann, FIXTURE);
   const before = JSON.stringify(sheet.tabs);
 
   const report = (await ann.get("/api/budget/bootstrap")).body;
@@ -487,9 +508,9 @@ test("sheet sync: preview first, Transactions tab two-way, month tabs with formu
   assert.equal((await ann.post("/api/budget/sheet/sync", {})).status, 409, "no sheet connected yet");
   sheets.set(ann.id, sheet);
   await ann.put("/api/settings/connections/budget_sheet", { sheetId: SHEET_ID, startMonth: "2026-08" });
-  await ann.upload("/api/budget/imports", FIXTURE);
+  await uploadCsv(ann, FIXTURE);
   // Older months stay in the app only.
-  await ann.upload("/api/budget/imports", csv([["2026-07-20", "pos purchase", ["Apos Fake Summer Cafe", "Montr"], "-8.00"]]));
+  await uploadCsv(ann, csv([["2026-07-20", "pos purchase", ["Apos Fake Summer Cafe", "Montr"], "-8.00"]]));
 
   // 1. The first sync is a preview.
   const preview = await ann.post("/api/budget/sheet/sync", {});
@@ -570,7 +591,7 @@ test("sheet sync: preview first, Transactions tab two-way, month tabs with formu
 
   // 8. A month tab edited by hand is backed up before it's written again.
   sheet.type("October", 2, 2, 999);
-  await ann.upload("/api/budget/imports", csv([["2026-10-09", "pos purchase", ["Apos Fake Corner Cafe", "Montr"], "-2.25"]]));
+  await uploadCsv(ann, csv([["2026-10-09", "pos purchase", ["Apos Fake Corner Cafe", "Montr"], "-2.25"]]));
   const sixth = await ann.post("/api/budget/sheet/sync", {});
   assert.deepEqual(sixth.body.backups, ["October (backup)"]);
   assert.equal(sheet.grid("October (backup)")[1][2], 999);
@@ -595,8 +616,8 @@ test("per person: same CSV for two people, rules and categories never cross, oth
   await giveEverything(ann, bob);
   sheets.set(amy.id, sheetA);
   await amy.put("/api/settings/connections/budget_sheet", { sheetId: SHEET_ID, startMonth: "2026-08" });
-  await amy.upload("/api/budget/imports", FIXTURE);
-  await bob.upload("/api/budget/imports", FIXTURE);
+  await uploadCsv(amy, FIXTURE);
+  await uploadCsv(bob, FIXTURE);
   const amyData = await page(amy);
   const bobData = await page(bob);
   assert.notDeepEqual(amyData.categories.map((c) => c.id), bobData.categories.map((c) => c.id), "each has their own category rows");
@@ -610,7 +631,7 @@ test("per person: same CSV for two people, rules and categories never cross, oth
   assert.ok(bobNow.toClassify.some((g) => g.merchantKey === "TIM HORTONS"), "Amy's rule doesn't sort Bob's rows");
   assert.ok(bobNow.categories.some((c) => c.name === "Drinks") && !bobNow.categories.some((c) => c.name === "Amy only" || c.name === "Coffee"));
   assert.deepEqual((await bob.get("/api/budget/rules")).body.rules, []);
-  await bob.upload("/api/budget/imports", csv([["2026-10-07", "pos purchase", ["Apos Tim Hortons #77", "Montr"], "-3.00"]]));
+  await uploadCsv(bob, csv([["2026-10-07", "pos purchase", ["Apos Tim Hortons #77", "Montr"], "-3.00"]]));
   assert.ok((await page(bob, "2026-10")).toClassify.some((g) => g.merchantKey === "TIM HORTONS"));
   // Bob has no sheet: Budget works, sync says so, and nothing reads Amy's.
   assert.equal(bobNow.sheet.connected, false);
@@ -624,7 +645,8 @@ test("per person: same CSV for two people, rules and categories never cross, oth
     transactions: allRows(await page(amy)).map((tx) => tx.id),
     imports: (await amy.get("/api/budget/imports")).body.imports.map((i) => i.id),
     categories: (await amy.get("/api/budget/categories")).body.categories.map((c) => c.id),
-    rules: (await amy.get("/api/budget/rules")).body.rules.map((r) => r.id)
+    rules: (await amy.get("/api/budget/rules")).body.rules.map((r) => r.id),
+    accounts: (await amy.get("/api/budget/accounts")).body.accounts.map((a) => a.id)
   };
   for (const [kind, ids] of Object.entries(amyIds)) assert.ok(ids.length, `Amy has ${kind}`);
   const bobCategory = bobNow.categories[0].id;
@@ -634,6 +656,7 @@ test("per person: same CSV for two people, rules and categories never cross, oth
             (SELECT json_agg(c ORDER BY id) FROM budget_categories c WHERE user_id = $1) AS c,
             (SELECT json_agg(r ORDER BY id) FROM merchant_rules r WHERE user_id = $1) AS r,
             (SELECT json_agg(i ORDER BY id) FROM budget_imports i WHERE user_id = $1) AS i,
+            (SELECT json_agg(a ORDER BY id) FROM budget_accounts a WHERE user_id = $1) AS a,
             (SELECT row_to_json(s) FROM budget_settings s WHERE user_id = $1) AS s`, [userId])).rows[0]);
   const before = await snapshot(amy.id);
   const router = sections.find((s) => s.id === "budget").createRouter({ database: null });
@@ -654,6 +677,12 @@ test("per person: same CSV for two people, rules and categories never cross, oth
     assert.equal((await bob.post("/api/budget/merchants/classify", { merchantKey: "TIM HORTONS", categoryId: id })).status, 404);
     assert.equal((await bob.patch(`/api/budget/rules/${amyIds.rules[0]}`, { categoryId: id })).status, 404);
   }
+  // Amy's account: Bob can't upload to it, filter by it or see it.
+  for (const id of amyIds.accounts) {
+    assert.equal((await bob.upload(`/api/budget/imports?account=${id}`, FIXTURE)).status, 404);
+    assert.equal((await bob.get(`/api/budget?month=2026-08&account=${id}`)).status, 404);
+  }
+  assert.deepEqual((await bob.get("/api/budget/accounts")).body.accounts.map((a) => a.id).filter((id) => amyIds.accounts.includes(id)), []);
   assert.equal(await snapshot(amy.id), before, "nothing of Amy's changed");
   const bobText = JSON.stringify(await Promise.all(["/api/budget?month=2026-08", "/api/budget/rules", "/api/budget/imports", "/api/budget/categories"].map(async (url) => (await bob.get(url)).body)));
   const bobRows = new Set([...allRows(await page(bob)), ...allRows(await page(bob, "2026-09")), ...allRows(await page(bob, "2026-10"))].map((tx) => tx.id));
@@ -684,7 +713,7 @@ test("per person: same CSV for two people, rules and categories never cross, oth
 test("holds through the API: paired on import, hidden and not counted; putting one back puts back both for good", async (t) => {
   const { owner } = await budgetApp(t);
   const ann = await owner();
-  const made = await ann.upload("/api/budget/imports", SHAPES);
+  const made = await uploadCsv(ann, SHAPES);
   assert.equal(made.status, 201, made.text);
   assert.equal(made.body.import.added, 24);
   assert.equal(made.body.import.reversed, 2);
@@ -706,7 +735,7 @@ test("holds through the API: paired on import, hidden and not counted; putting o
   assert.equal((await ann.post(`/api/budget/transactions/${hold.id}/exclude`, { excluded: false })).status, 200);
   data = await page(ann);
   assert.equal(data.reversed.length, 2);
-  assert.equal((await ann.upload("/api/budget/imports", SHAPES)).body.import.reversed, 0);
+  assert.equal((await uploadCsv(ann, SHAPES)).body.import.reversed, 0);
   data = await page(ann);
   assert.equal(data.reversed.length, 2);
   const back = data.toClassify.find((g) => g.merchantKey === "BIXI");
@@ -716,7 +745,7 @@ test("holds through the API: paired on import, hidden and not counted; putting o
 test("key versions through the API: re-uploading recomputes old keys, and saved rules move with them", async (t) => {
   const { owner, database } = await budgetApp(t);
   const ann = await owner();
-  assert.equal((await ann.upload("/api/budget/imports", SHAPES)).status, 201);
+  assert.equal((await uploadCsv(ann, SHAPES)).status, 201);
   let data = await page(ann);
   const eatingOut = categoryId(data, "Eating Out");
   const groceries = categoryId(data, "Grocceries");
@@ -736,7 +765,7 @@ test("key versions through the API: re-uploading recomputes old keys, and saved 
   assert.equal(ruleOf("GONE STORE").stale, true, "no row has its key: shown, never guessed at");
 
   // Upload the same file again: nothing new, keys recomputed, the rules follow.
-  const again = await ann.upload("/api/budget/imports", SHAPES);
+  const again = await uploadCsv(ann, SHAPES);
   assert.equal(again.body.import.added, 0);
   assert.equal(again.body.import.rekeyed, 5, "the 5 rows from the old version (1 Uber trip, 1 Marche, 3 Chipotle)");
   rules = (await ann.get("/api/budget/rules")).body.rules;
@@ -757,4 +786,187 @@ test("key versions through the API: re-uploading recomputes old keys, and saved 
   const { rows: texts } = await q("SELECT merchant_text FROM budget_transactions WHERE user_id = $1 AND merchant_text IS NOT NULL", []);
   assert.equal(texts.some((r) => /\d{8,}/.test(r.merchant_text)), false, "no long digit run is saved");
   assert.ok(texts.some((r) => r.merchant_text.startsWith("###############")), "the Bixi reference is masked, its length kept");
+});
+
+// ---- Accounts and formats ----
+
+test("formats: each fixture is detected as its own format only; RBC never matches; the wrong account is refused", () => {
+  const headerOf = (text) => parseCsv(text).find((cells) => detect(cells));
+  const expected = [[FIXTURE, "scotia-debit"], [SHAPES, "scotia-debit"], [CARD, "scotia-credit"], [CARD_RECENT, "scotia-credit"]];
+  for (const [text, id] of expected) {
+    const cells = headerOf(text);
+    assert.deepEqual(FORMATS.filter((f) => f.detect(cells)).map((f) => f.id), [id]);
+    assert.equal(readStatement(text).format, id);
+  }
+  const rbc = FORMATS.find((f) => f.id === "rbc");
+  assert.equal(rbc.available, false);
+  assert.equal(parseCsv(CARD).concat(parseCsv(FIXTURE)).some((cells) => rbc.detect(cells)), false);
+  assert.throws(() => readStatement(CARD, { expect: { format: "scotia-debit", accountName: "Scotia chequing" } }),
+    /looks like a Scotiabank Visa export, but “Scotia chequing” is a Scotiabank chequing account/);
+  assert.throws(() => readStatement(FIXTURE, { expect: { format: "scotia-credit", accountName: "Scotia Visa" } }),
+    /looks like a Scotiabank chequing export, but “Scotia Visa” is a Scotiabank Visa account/);
+  assert.throws(() => readStatement(FIXTURE, { expect: { format: "rbc", accountName: "RBC" } }), /RBC exports aren't supported yet/);
+});
+
+test("Visa: signs, pending skipped, last 4 only, payments, fee and cash back excluded, same-day repeats kept", () => {
+  const { format, transactions, pending, ignored, cardLast4, skipped } = readStatement(CARD);
+  assert.equal(format, "scotia-credit", "the header is found after the title line");
+  assert.deepEqual([pending, ignored, skipped.length], [1, 1, 0]);
+  assert.deepEqual(cardLast4, ["4321"]);
+  assert.equal(/\*{4}|4321/.test(JSON.stringify(transactions)), false, "the masked card column isn't in any row");
+  assert.equal(transactions.some((t) => /\d{8,}/.test(JSON.stringify(t))), false);
+  const by = (key) => transactions.filter((t) => t.merchantKey === key);
+  assert.deepEqual(by("PROVIGO GUILLAU").map((t) => t.amountCents), [5421], "a purchase is positive (the file's sign)");
+  assert.deepEqual(by("LA FITNESS").map((t) => [t.bankKind, t.amountCents]), [["card purchase", 4519], ["card credit", -4519]]);
+  assert.deepEqual(by("POSIVELO").map((t) => [t.date, t.amountCents, t.occurrence]), [["2026-08-10", 16908, 1], ["2026-08-10", 16908, 2]]);
+  assert.equal(by("LA FITNESS*ANN")[0].bucket, "purchase", "the gym's own annual fee is a purchase, not the card's fee");
+  const excluded = transactions.filter((t) => t.bucket === "excluded").map((t) => [t.description, t.excludedReason, t.merchantKey, t.locationText]);
+  assert.deepEqual(excluded, [
+    ["Payment from", "card_payment", "", null], ["Scotiabank transit", "card_payment", "", null],
+    ["Annual fee", "bank_fee", "", null], ["Annual cash back", "rewards", "", null], ["Bns standing orders", "card_payment", "", null]
+  ], "no account digits kept from payments");
+  assert.equal(by("FAKE GIFT SHOP")[0].locationText, "Montreal,Qc (Apple Pay)", "a quoted comma in the Sub-description");
+  assert.equal(by("FAKE SHOE STORE")[0].amountCents, -4000, "a credit is negative");
+  assert.equal(transactions.some((t) => /montreal|toronto|800-555/i.test(t.merchantKey)), false, "the location is never in a key");
+  const pairs = findReversals(transactions.map((t, i) => ({ ...t, id: String(i + 1), accountId: "1" })));
+  assert.equal(pairs.length, 1, "the gym's hold and its reversal pair; the shoe return stays a refund");
+});
+
+test("merchant keys: the same store gives the same key on chequing and on the Visa", () => {
+  const debit = (text) => FORMATS[0].key("pos purchase", text);
+  const credit = (text) => FORMATS[1].key("card purchase", text);
+  const same = [
+    ["Apos Provigo Guillau     Montr ", "provigo guillaume vail   ", "PROVIGO GUILLAU"],
+    ["Opos Uber Canada/Ubertriptoron ", "uber canada/ubertrip     ", "UBER TRIP"],
+    ["Opos Uber Canada/Uberonemtoron ", "uberone ca/uberonememb   ", "UBER ONE"],
+    ["Apos Marche Ave Du P     Montr ", "marche ave du parc 211   ", "MARCHE AVE DU P"],
+    ["Apos Pres/Sskqnvqmzv     Toron ", "presto fare/z9x8c7v6b5   ", "PRESTO"],
+    ["Fpos Pres/Abcdefgh       Toron ", "presto fare/q1w2e3r4     ", "PRESTO"],
+    ["Apos Sq *Posivelo        Montr ", "sq *posivelo             ", "POSIVELO"],
+    ["Apos Tim Hortons #1234   Montr ", "tim hortons #9999        ", "TIM HORTONS"]
+  ];
+  for (const [chequing, visa, key] of same) {
+    assert.equal(debit(chequing), key, chequing);
+    assert.equal(credit(visa), key, visa);
+  }
+  assert.equal(obviousDefault("PRESTO"), "transportation");
+  assert.equal(credit("president's choice       "), "PRESIDENT'S CHO", "Presto only with its slash or as a word");
+});
+
+test("accounts: uploads are checked against the account, rules work across accounts, filter by account", async (t) => {
+  const { owner } = await budgetApp(t);
+  const ann = await owner();
+  assert.equal((await ann.upload("/api/budget/imports", FIXTURE)).status, 400, "an upload needs an account");
+  const formats = (await ann.get("/api/budget/accounts")).body.formats;
+  assert.deepEqual(formats.map((f) => [f.id, f.label, f.available]), [
+    ["scotia-debit", "Scotiabank chequing", true], ["scotia-credit", "Scotiabank Visa", true], ["rbc", "RBC (coming soon)", false]]);
+  assert.equal((await ann.post("/api/budget/accounts", { name: "RBC chequing", format: "rbc" })).status, 400);
+  assert.equal((await ann.post("/api/budget/accounts", { name: "Visa 4520123412341234", format: "scotia-credit" })).status, 400, "no card numbers in names");
+  const chequing = await accountFor(ann, "Scotia chequing", "scotia-debit");
+  const visa = await accountFor(ann, "Scotia Visa", "scotia-credit");
+  assert.equal((await ann.post("/api/budget/accounts", { name: "scotia visa", format: "scotia-credit" })).status, 409);
+
+  const wrong = await ann.upload(`/api/budget/imports?account=${chequing}`, CARD);
+  assert.equal(wrong.status, 400);
+  assert.match(wrong.body.error, /looks like a Scotiabank Visa export/);
+  assert.equal((await ann.upload(`/api/budget/imports?account=${visa}`, FIXTURE)).status, 400);
+
+  assert.equal((await ann.upload(`/api/budget/imports?account=${chequing}`, FIXTURE)).status, 201);
+  assert.equal((await ann.upload(`/api/budget/imports?account=${chequing}`, csv([["2026-08-03", "pos purchase", ["Apos Provigo Guillau", "Montr"], "-20.00"]]))).status, 201);
+  const data = await page(ann);
+  // Provigo learned on chequing sorts the Visa's Provigo too.
+  await ann.post("/api/budget/merchants/classify", { merchantKey: "PROVIGO GUILLAU", categoryId: categoryId(data, "Grocceries") });
+  const made = await ann.upload(`/api/budget/imports?account=${visa}`, CARD);
+  assert.equal(made.status, 201, made.text);
+  assert.equal(made.body.import.pending, 1);
+  assert.equal(made.body.import.ignored, 1);
+  assert.equal(made.body.import.last4Set, "4321");
+  assert.equal(made.body.import.cardWarning, null);
+  assert.equal(made.body.import.reversed, 1, "the gym's hold pairs within the Visa");
+  const accounts = (await ann.get("/api/budget/accounts")).body.accounts;
+  assert.deepEqual(accounts.map((a) => [a.name, a.last4]), [["Scotia chequing", null], ["Scotia Visa", "4321"]]);
+
+  const all = await page(ann);
+  const visaOnly = (await ann.get(`/api/budget?month=2026-08&account=${visa}`)).body;
+  const chequingOnly = (await ann.get(`/api/budget?month=2026-08&account=${chequing}`)).body;
+  assert.equal(visaOnly.account, visa);
+  const ids = (d) => new Set([...allRows(d), ...d.reversed].map((tx) => tx.id));
+  assert.equal(ids(all).size, ids(visaOnly).size + ids(chequingOnly).size, "the two filters split All accounts");
+  assert.ok([...ids(visaOnly)].every((id) => !ids(chequingOnly).has(id)));
+  assert.ok([...allRows(visaOnly), ...visaOnly.reversed].every((tx) => tx.accountId === visa));
+  const groceries = all.categories.find((c) => c.name === "Grocceries").transactions.filter((tx) => tx.merchantKey === "PROVIGO GUILLAU");
+  assert.deepEqual(groceries.map((tx) => tx.accountId).sort(), [chequing, visa].sort(), "one rule, both accounts");
+  assert.equal(groceries.find((tx) => tx.accountId === visa).location, "Montreal Qc (Apple Pay)");
+  const gym = allRows(all).concat(all.reversed).filter((tx) => tx.merchantKey.startsWith("LA FITNESS"));
+  assert.ok(gym.length && gym.every((tx) => tx.location === null), "a phone number isn't shown");
+  // Card payments: excluded on both sides, never counted.
+  const payments = all.excluded.filter((tx) => tx.excludedReason === "card_payment");
+  assert.ok(payments.some((tx) => tx.accountId === chequing) && payments.some((tx) => tx.accountId === visa));
+  const reasons = new Set(all.excluded.filter((tx) => tx.accountId === visa).map((tx) => tx.excludedReason));
+  assert.deepEqual([...reasons].sort(), ["bank_fee", "card_payment", "rewards"]);
+
+  // A file for another card on this account: imported, with a warning.
+  const other = await ann.upload(`/api/budget/imports?account=${visa}`, CARD.replace(/\*{12}4321/g, "************8765"));
+  assert.match(other.body.import.cardWarning, /card ending 8765, but “Scotia Visa” is the card ending 4321/);
+  assert.equal((await ann.get("/api/budget/accounts")).body.accounts.find((a) => a.id === visa).last4, "4321", "last4 isn't changed");
+  // Renaming.
+  assert.equal((await ann.patch(`/api/budget/accounts/${visa}`, { name: "Momentum Visa" })).status, 200);
+  assert.equal((await ann.patch(`/api/budget/accounts/${visa}`, { name: "Scotia chequing" })).status, 409);
+});
+
+test("accounts: overlapping uploads add nothing twice, same-day repeats included", async (t) => {
+  const { owner, invited } = await budgetApp(t);
+  const ann = await owner();
+  const amy = await invited(ann, "amy");
+  await giveEverything(ann, amy);
+  const count = async (browser, key) => {
+    const d = await page(browser);
+    return [...allRows(d), ...d.reversed].filter((tx) => !key || tx.merchantKey === key).length;
+  };
+  // Ann: the recent file, then the full one. Amy: the full one only.
+  const recent = await uploadCsv(ann, CARD_RECENT, { name: "Scotia Visa", format: "scotia-credit" });
+  assert.equal(recent.body.import.pending, 1);
+  const full = await uploadCsv(ann, CARD, { name: "Scotia Visa", format: "scotia-credit" });
+  assert.equal(full.body.import.duplicates, recent.body.import.added, "every row of the recent file was already in");
+  await uploadCsv(amy, CARD, { name: "Scotia Visa", format: "scotia-credit" });
+  assert.equal(await count(ann, "POSIVELO"), 2, "the two same-day rides stay exactly two");
+  assert.equal(await count(ann), await count(amy), "same rows as uploading the full file alone");
+  const again = await uploadCsv(ann, CARD_RECENT, { name: "Scotia Visa", format: "scotia-credit" });
+  assert.equal(again.body.import.added, 0);
+  assert.equal(await count(ann, "POSIVELO"), 2);
+});
+
+test("migration 037: existing rows go to a Scotia chequing account, card payments relabelled, duplicates per account", async () => {
+  const { PGlite } = await import("@electric-sql/pglite");
+  const db = new PGlite();
+  const dir = path.join(__dirname, "..", "migrations");
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith(".sql")).sort();
+  for (const name of files.filter((f) => f < "037")) await db.exec(fs.readFileSync(path.join(dir, name), "utf8"));
+  await db.exec(`
+    INSERT INTO users (username, password_hash) VALUES ('ann', 'x'), ('bob', 'x'), ('cat', 'x');
+    INSERT INTO budget_imports (user_id, format) SELECT id, 'scotia_chequing' FROM users WHERE username IN ('ann', 'bob');
+    INSERT INTO budget_transactions (user_id, import_id, local_date, description, bank_kind, amount_cents, bucket, excluded_reason)
+    SELECT i.user_id, i.id, '2026-08-13', 'Mb-Credit Card/Loc Pay.', 'customer transfer dr.', 6000, 'excluded', 'transfer' FROM budget_imports i;
+    INSERT INTO budget_transactions (user_id, import_id, local_date, description, bank_kind, amount_cents, bucket, excluded_reason)
+    SELECT i.user_id, i.id, '2026-08-14', 'Mb-Transfer', 'customer transfer dr.', 5000, 'excluded', 'transfer' FROM budget_imports i;
+  `);
+  await db.exec(fs.readFileSync(path.join(dir, files.find((f) => f.startsWith("037"))), "utf8"));
+  const { rows: accounts } = await db.query("SELECT u.username, a.name, a.format FROM budget_accounts a JOIN users u ON u.id = a.user_id ORDER BY u.username");
+  assert.deepEqual(accounts.map((a) => [a.username, a.name, a.format]), [["ann", "Scotia chequing", "scotia-debit"], ["bob", "Scotia chequing", "scotia-debit"]], "nobody without budget data gets one");
+  const { rows: tx } = await db.query(
+    `SELECT t.description, t.excluded_reason, a.user_id = t.user_id AS own FROM budget_transactions t
+     JOIN budget_accounts a ON a.id = t.account_id ORDER BY t.id`);
+  assert.ok(tx.every((r) => r.own));
+  assert.deepEqual([...new Set(tx.map((r) => `${r.description}: ${r.excluded_reason}`))].sort(), ["Mb-Credit Card/Loc Pay.: card_payment", "Mb-Transfer: transfer"]);
+  const { rows: formats } = await db.query("SELECT DISTINCT format FROM budget_imports");
+  assert.deepEqual(formats.map((r) => r.format), ["scotia-debit"]);
+  // The same row in a second account of Ann's is allowed now.
+  await db.exec(`
+    INSERT INTO budget_accounts (user_id, name, format) SELECT id, 'Scotia Visa', 'scotia-credit' FROM users WHERE username = 'ann';
+    INSERT INTO budget_transactions (user_id, account_id, local_date, description, bank_kind, amount_cents, bucket)
+    SELECT a.user_id, a.id, '2026-08-14', 'Mb-Transfer', 'card purchase', 5000, 'purchase' FROM budget_accounts a WHERE a.name = 'Scotia Visa';`);
+  await assert.rejects(db.exec(`
+    INSERT INTO budget_transactions (user_id, account_id, local_date, description, bank_kind, amount_cents, bucket)
+    SELECT a.user_id, a.id, '2026-08-14', 'Mb-Transfer', 'card purchase', 5000, 'purchase' FROM budget_accounts a WHERE a.name = 'Scotia Visa';`), /once_per_account/);
+  await db.close();
 });

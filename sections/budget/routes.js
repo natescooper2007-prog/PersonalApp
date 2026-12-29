@@ -7,7 +7,7 @@
 const express = require("express");
 const { useClaude: defaultUseClaude } = require("../../core/claude-usage");
 const { createSheetsClient } = require("../../core/google-sheets");
-const { BudgetCsvError, readStatement } = require("../../core/budget-csv");
+const { BudgetCsvError, FORMATS, formatById, readStatement } = require("../../core/budget-formats");
 const { createBudgetSuggester } = require("../../core/budget-suggest");
 const { bootstrapReport, ruleFlags } = require("../../core/budget-bootstrap");
 const { rekey, staleRuleIds } = require("../../core/budget-rekey");
@@ -41,9 +41,28 @@ function nameValue(value) {
   return name;
 }
 
+function accountNameValue(value) {
+  if (typeof value !== "string") throw httpError(400, "Enter a name for the account.");
+  const name = value.replace(/[\u0000-\u001f\u007f]/g, "").replace(/\s+/g, " ").trim();
+  if (!name) throw httpError(400, "Enter a name for the account.");
+  if (name.length > 60) throw httpError(400, "An account name must be 60 characters or fewer.");
+  if (/\d{5,}/.test(name)) throw httpError(400, "Leave account and card numbers out of the name.");
+  return name;
+}
+
+// The Visa's Sub-description under the merchant, unless it's only a phone number or digits.
+function shownLocation(text) {
+  if (!text) return null;
+  return (text.match(/\d/g) || []).length >= 7 || !/[a-z]{2}/i.test(text) ? null : text;
+}
+
+const formatInfo = (f) => ({ id: f.id, label: f.available ? f.label : `${f.label} (coming soon)`, available: f.available });
+
 function transaction(row) {
   return {
     id: row.id,
+    accountId: row.account_id,
+    location: shownLocation(row.location_text),
     date: row.local_date,
     description: row.description,
     merchantKey: row.merchant_key,
@@ -116,6 +135,28 @@ function createRouter({
     if (!rows[0]) throw httpError(404, "That category isn't one of yours.");
     return rows[0];
   }
+  async function ownAccount(userId, id) {
+    const clean = typeof id === "number" ? idValue(id, "an account") : parseId(id);
+    const { rows } = clean
+      ? await db().query("SELECT id::text AS id, name, format, last4 FROM budget_accounts WHERE user_id = $1 AND id = $2", [userId, clean])
+      : { rows: [] };
+    if (!rows[0]) throw httpError(404, "That account isn't one of yours.");
+    return rows[0];
+  }
+  async function accountsOf(userId) {
+    const { rows } = await db().query(
+      `SELECT a.id::text AS id, a.name, a.format, a.last4,
+         (SELECT COUNT(*)::int FROM budget_transactions t WHERE t.user_id = a.user_id AND t.account_id = a.id) AS transactions
+       FROM budget_accounts a WHERE a.user_id = $1 ORDER BY a.created_at, a.id`, [userId]);
+    return rows.map((a) => ({ id: a.id, name: a.name, format: a.format, formatLabel: formatById(a.format)?.label || a.format, last4: a.last4, transactions: a.transactions }));
+  }
+  // ?account=<id> on the page: one of the person's accounts, or all of them (null).
+  async function accountFilter(req, userId) {
+    const value = req.query.account;
+    if (value === undefined || value === "" || value === "all") return null;
+    return (await ownAccount(userId, String(value))).id;
+  }
+
   async function ownCategoryParam(userId, id) {
     if (!parseId(id)) throw httpError(404, "That category isn't one of yours.");
     return ownCategory(userId, id);
@@ -125,21 +166,25 @@ function createRouter({
 
   router.get("/", route(async (req, res) => {
     const userId = await ready(req);
+    const accountId = await accountFilter(req, userId);
     const categories = await store.categoriesOf(db(), userId);
+    // $N::bigint IS NULL = all accounts.
     const { rows: monthRows } = await db().query(
-      `SELECT DISTINCT to_char(local_date, 'YYYY-MM') AS month FROM budget_transactions WHERE user_id = $1 ORDER BY month DESC`, [userId]);
+      `SELECT DISTINCT to_char(local_date, 'YYYY-MM') AS month FROM budget_transactions
+       WHERE user_id = $1 AND ($2::bigint IS NULL OR account_id = $2) ORDER BY month DESC`, [userId, accountId]);
     const months = monthRows.map((row) => row.month);
     const wanted = typeof req.query.month === "string" && MONTH.test(req.query.month) ? req.query.month : null;
     const month = wanted || months[0] || req.today().date.slice(0, 7);
     const { rows: inMonth } = await db().query(
       `SELECT ${store.TX_COLUMNS} FROM budget_transactions t
        WHERE t.user_id = $1 AND t.local_date >= $2::date AND t.local_date < ($2::date + INTERVAL '1 month')
-       ORDER BY t.local_date DESC, t.id DESC`, [userId, `${month}-01`]);
+         AND ($3::bigint IS NULL OR t.account_id = $3)
+       ORDER BY t.local_date DESC, t.id DESC`, [userId, `${month}-01`, accountId]);
     const { rows: open } = await db().query(
       `SELECT ${store.TX_COLUMNS} FROM budget_transactions t
-       WHERE t.user_id = $1 AND (
+       WHERE t.user_id = $1 AND ($2::bigint IS NULL OR t.account_id = $2) AND (
          (t.bucket = 'purchase' AND t.category_id IS NULL) OR t.needs_check OR t.conflict_category IS NOT NULL)
-       ORDER BY t.local_date DESC, t.id DESC`, [userId]);
+       ORDER BY t.local_date DESC, t.id DESC`, [userId, accountId]);
     const { rows: suggestions } = await db().query(
       "SELECT merchant_key, category_id::text AS category_id, certain FROM budget_suggestions WHERE user_id = $1", [userId]);
     const suggestionOf = new Map(suggestions.map((row) => [row.merchant_key, row]));
@@ -147,7 +192,8 @@ function createRouter({
       `SELECT i.id::text AS id, i.created_at, i.added, i.duplicates, i.excluded,
          (SELECT COUNT(*)::int FROM budget_transactions t WHERE t.user_id = i.user_id AND t.import_id = i.id
             AND t.e_transfer AND t.bucket = 'purchase' AND t.category_id IS NULL) AS open_e_transfers
-       FROM budget_imports i WHERE i.user_id = $1 ORDER BY i.created_at DESC, i.id DESC LIMIT 1`, [userId]);
+       FROM budget_imports i WHERE i.user_id = $1 AND ($2::bigint IS NULL OR i.account_id = $2)
+       ORDER BY i.created_at DESC, i.id DESC LIMIT 1`, [userId, accountId]);
 
     const totals = new Map(categories.map((c) => [c.id, { total: 0, transactions: [] }]));
     let necessary = 0;
@@ -201,6 +247,9 @@ function createRouter({
     res.json({
       month,
       months,
+      account: accountId,
+      accounts: await accountsOf(userId),
+      formats: FORMATS.map(formatInfo),
       categories: categories.map((c) => ({
         id: c.id, name: c.name, necessary: c.necessary, builtIn: Boolean(c.default_key),
         totalCents: totals.get(c.id).total, transactions: totals.get(c.id).transactions
@@ -239,16 +288,18 @@ function createRouter({
 
   router.post("/imports", express.text({ type: ["text/csv", "text/plain", "application/vnd.ms-excel", "application/octet-stream"], limit: "3mb" }), route(async (req, res) => {
     const userId = await ready(req);
+    if (req.query.account === undefined || req.query.account === "") throw httpError(400, "Choose the account this file is from.");
+    const account = await ownAccount(userId, String(req.query.account));
     if (typeof req.body !== "string" || !req.body.trim()) throw httpError(400, "Choose a CSV file to upload.");
     let statement;
     try {
-      statement = readStatement(req.body);
+      statement = readStatement(req.body, { expect: { format: account.format, accountName: account.name } });
     } catch (error) {
       if (error instanceof BudgetCsvError) throw httpError(400, error.message);
       throw error;
     }
     const settings = await store.settingsOf(db(), userId);
-    const result = await store.importStatement(db(), userId, statement, { autoExcludeETransfers: settings.auto_exclude_e_transfers });
+    const result = await store.importStatement(db(), userId, statement, { autoExcludeETransfers: settings.auto_exclude_e_transfers, account });
     const suggested = result.ids.length
       ? await store.suggest(db(), userId, { suggester, useClaude, ids: result.ids })
       : { asked: 0, applied: 0, error: null };
@@ -260,8 +311,9 @@ function createRouter({
       import: {
         id: result.importId, read: result.read, added: result.added, duplicates: result.duplicates, excluded: result.excluded,
         sorted: counts.sorted, suggested: suggested.applied, toClassify: counts.open,
-        reversed: result.reversed, rekeyed: result.rekeyed, ignored: statement.ignored,
-        skipped: statement.skipped.length, unknownLabels: statement.unknownLabels
+        reversed: result.reversed, rekeyed: result.rekeyed, ignored: statement.ignored, pending: statement.pending,
+        skipped: statement.skipped.length, unknownLabels: statement.unknownLabels,
+        account: { id: account.id, name: account.name }, cardWarning: result.cardWarning, last4Set: result.last4Set
       },
       suggestionsError: suggested.error || null
     });
@@ -270,9 +322,45 @@ function createRouter({
   router.get("/imports", route(async (req, res) => {
     const userId = await ready(req);
     const { rows } = await db().query(
-      `SELECT id::text AS id, format, rows_read, added, duplicates, excluded, first_date::text AS first_date, last_date::text AS last_date, created_at
+      `SELECT id::text AS id, account_id::text AS account_id, format, rows_read, added, duplicates, excluded,
+         first_date::text AS first_date, last_date::text AS last_date, created_at
        FROM budget_imports WHERE user_id = $1 ORDER BY created_at DESC, id DESC`, [userId]);
     res.json({ imports: rows });
+  }));
+
+  // ---- Accounts (each upload comes from one) ----
+
+  router.get("/accounts", route(async (req, res) => {
+    const userId = await ready(req);
+    res.json({ accounts: await accountsOf(userId), formats: FORMATS.map(formatInfo) });
+  }));
+
+  // { name, format }. last4 isn't entered: it's read from the first upload.
+  router.post("/accounts", route(async (req, res) => {
+    const userId = await ready(req);
+    const name = accountNameValue(req.body?.name);
+    const format = typeof req.body?.format === "string" ? formatById(req.body.format) : null;
+    if (!format || format.id !== req.body.format) throw httpError(400, "Choose the kind of export this account gives.");
+    if (!format.available) throw httpError(400, `${format.label} exports aren't supported yet.`);
+    const { rows } = await db().query(
+      `INSERT INTO budget_accounts (user_id, name, format) VALUES ($1, $2, $3)
+       ON CONFLICT DO NOTHING RETURNING id::text AS id, name, format, last4`, [userId, name, format.id]);
+    if (!rows[0]) throw httpError(409, `You already have an account called “${name}”.`);
+    res.status(201).json({ account: { ...rows[0], formatLabel: format.label, transactions: 0 } });
+  }));
+
+  // Renaming only: the format is fixed once rows are in it.
+  router.patch("/accounts/:id", route(async (req, res) => {
+    const userId = await ready(req);
+    const account = await ownAccount(userId, req.params.id);
+    const name = accountNameValue(req.body?.name);
+    try {
+      await db().query("UPDATE budget_accounts SET name = $3 WHERE user_id = $1 AND id = $2", [userId, account.id, name]);
+    } catch (error) {
+      if (error.code === "23505") throw httpError(409, `You already have an account called “${name}”.`);
+      throw error;
+    }
+    res.json({ account: { id: account.id, name, format: account.format, last4: account.last4 } });
   }));
 
   // "Exclude all e-transfers in this import" (only ones not classified yet).
@@ -506,19 +594,21 @@ function createRouter({
     const categories = await store.categoriesOf(db(), userId);
     const rules = await store.rulesOf(db(), userId);
     const report = bootstrapReport({
-      transactions: rows.map((r) => ({ id: r.id, merchantKey: r.merchant_key, amountCents: r.amount_cents, date: r.local_date, description: r.description, classifiedBy: r.classified_by })),
+      transactions: rows.map((r) => ({ id: r.id, accountId: r.account_id, merchantKey: r.merchant_key, amountCents: r.amount_cents, date: r.local_date, description: r.description, classifiedBy: r.classified_by })),
       columns,
       categories,
       rules
     });
-    return { report, title: tab.title, months: covered, categories };
+    return { report, title: tab.title, months: covered, categories, accounts: await accountsOf(userId) };
   }
 
   router.get("/bootstrap", route(async (req, res) => {
     const userId = await ready(req);
-    const { report, title, months, categories } = await bootstrapInput(userId);
+    const { report, title, months, categories, accounts } = await bootstrapInput(userId);
     const name = new Map(categories.map((c) => [c.id, c.name]));
-    const row = (t) => ({ id: t.id, date: t.date, description: t.description, merchantKey: t.merchantKey, amountCents: t.amountCents });
+    // Purchases from every account; the account is shown when there's more than one.
+    const accountName = new Map(accounts.length > 1 ? accounts.map((a) => [a.id, a.name]) : []);
+    const row = (t) => ({ id: t.id, date: t.date, description: t.description, merchantKey: t.merchantKey, amountCents: t.amountCents, account: accountName.get(t.accountId) || null });
     res.json({
       tab: title,
       months: months.map(layout.monthLabel),

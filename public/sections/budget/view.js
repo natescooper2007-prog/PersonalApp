@@ -40,12 +40,20 @@ async function renderMonth(root, { api, navigate }) {
   const body = el("div", { class: "bg-body" });
   let month = null;
   let data = null;
+  let accountFilter = ""; // "" = all accounts
+  let uploadAccount = null; // the account the next file is uploaded to
+  let uploadOpen = false;
   const open = new Set(); // expanded categories and rows, kept across redraws
 
   async function load(nextMonth = month) {
     try {
-      data = await api.get(`${API}${nextMonth ? `?month=${nextMonth}` : ""}`);
+      const query = new URLSearchParams();
+      if (nextMonth) query.set("month", nextMonth);
+      if (accountFilter) query.set("account", accountFilter);
+      const search = query.toString();
+      data = await api.get(`${API}${search ? `?${search}` : ""}`);
       month = data.month;
+      if (!data.accounts.some((a) => a.id === uploadAccount)) uploadAccount = data.accounts[0]?.id || null;
       draw();
     } catch (error) {
       status.show(error.message, { error: true });
@@ -66,6 +74,7 @@ async function renderMonth(root, { api, navigate }) {
   }
 
   const categoryName = (id) => data.categories.find((c) => c.id === id)?.name || "";
+  const accountName = (id) => data.accounts.find((a) => a.id === id)?.name || "";
   function categorySelect(selected, label = "Category") {
     return el("select", { class: "form-control bg-select", "aria-label": label },
       el("option", { value: "" }, "Choose a category…"),
@@ -111,10 +120,12 @@ async function renderMonth(root, { api, navigate }) {
     const id = `tx-${t.id}`;
     const isOpen = open.has(id);
     const why = reasonLabel(t);
+    const account = !accountFilter && data.accounts.length > 1 ? accountName(t.accountId) : "";
     const button = el("button", { type: "button", class: "bg-tx", "aria-expanded": String(isOpen) },
       el("span", { class: "bg-tx-main" },
         el("span", { class: "bg-tx-desc" }, t.description),
-        el("span", { class: "bg-tx-meta muted" }, shortDate(t.date),
+        t.location ? el("span", { class: "bg-tx-location muted" }, t.location) : null,
+        el("span", { class: "bg-tx-meta muted" }, shortDate(t.date), account ? ` · ${account}` : "",
           showCategory && t.categoryId ? ` · ${categoryName(t.categoryId)}` : "",
           why ? el("span", { class: `chip bg-why${why.auto ? " is-auto" : ""}` }, why.text) : null)),
       el("span", { class: `bg-amount${t.amountCents < 0 ? " is-refund" : ""}` }, money(t.amountCents)));
@@ -264,18 +275,58 @@ async function renderMonth(root, { api, navigate }) {
 
   // ---- Upload and sync ----
 
+  // Which account the file is from (its format is checked against the file), or a new one.
+  function uploadCard() {
+    const hasAccounts = data.accounts.length > 0;
+    const choose = el("select", { class: "form-control", id: "bg-upload-account", "aria-label": "Account" },
+      data.accounts.map((a) => el("option", { value: a.id, selected: a.id === uploadAccount },
+        `${a.name} · ${a.formatLabel}${a.last4 ? ` ····${a.last4}` : ""}`)));
+    choose.addEventListener("change", () => { uploadAccount = choose.value; });
+    const pick = el("label", { class: "button button-primary bg-wide", for: "bg-file" }, "Choose the CSV file");
+
+    const name = el("input", { class: "form-control", id: "bg-account-name", maxlength: "60", placeholder: "Scotia Visa", autocomplete: "off" });
+    const format = el("select", { class: "form-control", id: "bg-account-format" },
+      data.formats.map((f) => el("option", { value: f.id, disabled: !f.available }, f.label)));
+    const add = el("button", { type: "submit", class: "button button-secondary" }, "Add account");
+    const form = el("form", { class: "bg-account-form" },
+      el("label", { for: "bg-account-name" }, "Account name"), name,
+      el("label", { for: "bg-account-format" }, "Export format"), format,
+      el("p", { class: "muted bg-small" }, "Leave account and card numbers out of the name. A card's last 4 digits are read from its first file."),
+      add);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const made = await act(() => api.post(`${API}/accounts`, { name: name.value, format: format.value }), (r) => `Added ${r.account.name}.`);
+      if (made) {
+        uploadAccount = made.account.id;
+        draw();
+      }
+    });
+    return el("section", { class: "card bg-block bg-upload-card" },
+      el("h2", { class: "bg-h2" }, "Upload a bank export"),
+      hasAccounts ? el("label", { for: "bg-upload-account" }, "From account") : el("p", { class: "muted bg-small" }, "Add the account this file comes from first."),
+      hasAccounts ? choose : null,
+      hasAccounts ? pick : null,
+      el("details", { class: "bg-new-account", open: !hasAccounts }, el("summary", {}, "New account"), form));
+  }
+
   const fileInput = el("input", { type: "file", accept: ".csv,text/csv", class: "bg-file", id: "bg-file" });
   fileInput.addEventListener("change", async () => {
     const file = fileInput.files[0];
     fileInput.value = "";
     if (!file) return;
+    if (!uploadAccount) {
+      status.show("Add an account first.", { error: true });
+      return;
+    }
     status.show("Reading the file…");
     try {
       const text = await file.text();
-      const { import: made, suggestionsError } = await api.uploadText(`${API}/imports`, text);
+      const { import: made, suggestionsError } = await api.uploadText(`${API}/imports?account=${encodeURIComponent(uploadAccount)}`, text);
+      uploadOpen = false;
       await load(null);
       setChildren(panel, el("div", { class: "card bg-result", role: "status" },
-        el("h2", { class: "bg-h2" }, "Imported"),
+        el("h2", { class: "bg-h2" }, `Imported into ${made.account.name}`),
+        made.cardWarning ? el("p", { class: "bg-warn bg-small" }, made.cardWarning) : null,
         el("ul", { class: "bg-facts" },
           el("li", {}, `${made.added} new of ${made.read} rows (${made.duplicates} already here)`),
           el("li", {}, `${made.sorted} sorted by your rules or obvious merchants`),
@@ -284,6 +335,8 @@ async function renderMonth(root, { api, navigate }) {
           made.reversed ? el("li", {}, `${made.reversed} card hold${made.reversed === 1 ? "" : "s"} matched with ${made.reversed === 1 ? "its" : "their"} reversal: hidden, not counted`) : null,
           made.rekeyed ? el("li", {}, `${made.rekeyed} earlier rows given updated merchant names`) : null,
           made.ignored ? el("li", {}, `${made.ignored} $0.00 row${made.ignored === 1 ? "" : "s"} ignored`) : null,
+          made.pending ? el("li", {}, `${made.pending} pending row${made.pending === 1 ? "" : "s"} skipped: ${made.pending === 1 ? "it comes" : "they come"} in once posted`) : null,
+          made.last4Set ? el("li", {}, `Card ending ${made.last4Set} saved on this account`) : null,
           el("li", {}, `${made.toClassify} to classify`),
           made.skipped ? el("li", {}, `${made.skipped} rows skipped (unreadable date or amount)`) : null,
           made.unknownLabels.length ? el("li", {}, `New bank labels, sent to To classify: ${made.unknownLabels.join(", ")}`) : null),
@@ -375,7 +428,12 @@ async function renderMonth(root, { api, navigate }) {
       (data.months.length ? data.months : [month]).map((m) => el("option", { value: m, selected: m === month }, monthName(m))));
     picker.addEventListener("change", () => load(picker.value));
 
-    const upload = el("label", { class: "button button-primary bg-upload", for: "bg-file" }, icon("download"), el("span", {}, "Upload CSV"));
+    const upload = el("button", { type: "button", class: "button button-primary bg-upload", "aria-expanded": String(uploadOpen) }, icon("download"), el("span", {}, "Upload CSV"));
+    upload.addEventListener("click", () => {
+      uploadOpen = !uploadOpen;
+      if (uploadOpen) setChildren(panel);
+      draw();
+    });
     let syncButton = null;
     if (data.sheet.connected) {
       syncButton = el("button", { type: "button", class: "button button-secondary" }, icon("sync"), el("span", {}, "Sync with Google Sheet"));
@@ -399,7 +457,20 @@ async function renderMonth(root, { api, navigate }) {
       });
     }
 
+    let filter = null;
+    if (data.accounts.length > 1) {
+      filter = el("select", { class: "form-control bg-account-filter", "aria-label": "Account" },
+        el("option", { value: "", selected: !accountFilter }, "All accounts"),
+        data.accounts.map((a) => el("option", { value: a.id, selected: a.id === accountFilter }, a.name)));
+      filter.addEventListener("change", () => {
+        accountFilter = filter.value;
+        load(null);
+      });
+    }
+
     setChildren(body,
+      uploadOpen ? uploadCard() : null,
+      filter,
       el("div", { class: "bg-monthbar" }, prev, picker, next),
       summary(),
       categories(),

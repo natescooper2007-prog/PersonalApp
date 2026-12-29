@@ -4,6 +4,7 @@
     { "match": "STM", "category": "transportation" },
     { "match": "OPUS", "category": "transportation" },
     { "match": "UBER TRIP", "category": "transportation" },
+    { "match": "PRESTO", "category": "transportation" },
     { "match": "GO TRANSIT", "category": "transportation" },
     { "match": "BIXI", "category": "transportation" },
     { "match": "IGA", "category": "grocceries" },

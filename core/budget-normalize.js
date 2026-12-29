@@ -8,7 +8,9 @@
 //   1  migration 035
 //   2  card names cut to 15 characters; Uber services; booking codes after a slash
 //   3  Steam purchases ("Wl *Steam Purchase", "Steam Purchase") are one key, STEAM
-const KEY_VERSION = 3;
+//   4  Scotiabank Visa names (same cut, no card prefix); PRESTO ("Pres/…", "presto fare/…");
+//      "uberone ca/uberonememb" -> UBER ONE
+const KEY_VERSION = 4;
 
 const MAX_KEY = 100;
 const MAX_DESCRIPTION = 200;
@@ -30,11 +32,14 @@ const SERVICES = [
   [/^(?:WL\s?\*\s?)?STEAM PURCHASE\b/, "STEAM"],
   [/^UBER CANADA\/UBERTRIP/, "UBER TRIP"],
   [/^UBER CANADA\/UBEREATS/, "UBER EATS"],
-  [/^UBER CANADA\/UBERONE/, "UBER ONE"]
+  [/^UBER CANADA\/UBERONE/, "UBER ONE"],
+  [/^UBERONE CA\/UBERONE/, "UBER ONE"], // the Visa's form of the membership
+  // Presto fares: "Apos Pres/Sskqnvqmzv" on chequing, "presto fare/9999" on the Visa.
+  [/^PRES(?:TO(?: FARE)?)?(?:\/|$)/, "PRESTO"]
 ];
 
-// Merchants that add a booking code after a slash ("Via Rail/E4xc2z", "Pres/Sskqnvqmzv").
-const CODE_AFTER_SLASH = /^(VIA RAIL|PRES)\/\S*/;
+// Merchants that add a booking code after a slash ("Via Rail/E4xc2z"; Presto is a service above).
+const CODE_AFTER_SLASH = /^(VIA RAIL)\/\S*/;
 
 // Card-network and payment-processor prefixes that say nothing about the merchant.
 const PREFIXES = [

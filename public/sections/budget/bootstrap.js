@@ -27,7 +27,7 @@ export async function renderBootstrap(root, { api, setTitle, setBack, navigate }
   const line = (t, extra) => el("li", { class: "bg-report-row" },
     el("span", { class: "bg-tx-main" },
       el("span", { class: "bg-tx-desc" }, t.description),
-      el("span", { class: "bg-tx-meta muted" }, `${shortDate(t.date)} · `, el("code", { class: "bg-key" }, t.merchantKey || "no merchant"), extra ? ` · ${extra}` : "")),
+      el("span", { class: "bg-tx-meta muted" }, `${shortDate(t.date)} · `, t.account ? `${t.account} · ` : "", el("code", { class: "bg-key" }, t.merchantKey || "no merchant"), extra ? ` · ${extra}` : "")),
     el("span", { class: "bg-amount" }, money(t.amountCents)));
   const section = (title, items, render, note) => el("details", { class: "card bg-block", open: items.length > 0 && items.length <= 40 },
     el("summary", { class: "bg-h2" }, `${title} (${items.length})`),

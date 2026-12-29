@@ -1,13 +1,6 @@
-// Bank CSV exports -> transactions. Each bank file is a FORMATS entry, recognized by its
-// exact header; a file that matches none is refused (never guessed at). Only the date,
-// the description (long digit runs removed), the bank's label and the amount are kept:
-// the Filter and Balance columns, and the file's name, are never stored.
-//
+// CSV reading shared by the bank formats in core/budget-formats/: RFC 4180 rows, amounts,
+// dates, the exact-header check, and turning a format's rows into transactions.
 // Lines before the header row are skipped, and $0.00 rows are ignored.
-// Amounts: spending is positive, a refund or credit for a purchase negative. Transfers,
-// card payments, deposits, interest, cash and bank fees go to Excluded (not counted).
-// E-transfers sent have no merchant, so each one is classified on its own.
-const { cleanDescription, maskLongDigits, merchantKey } = require("./budget-normalize");
 
 class BudgetCsvError extends Error {
   constructor(message) {
@@ -84,91 +77,6 @@ function isoDate(value) {
   return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d ? text : null;
 }
 
-// ---- Scotiabank chequing ("Preferred Package" and other bank accounts) ----
-
-// Bank label -> how it's treated. purchase = classified into a category; amounts flip sign
-// so spending is positive and a return or correction is negative.
-const SCOTIA_LABELS = {
-  "pos purchase": { bucket: "purchase", fixedWidth: true },
-  "pos return": { bucket: "purchase", fixedWidth: true },
-  correction: { bucket: "purchase", fixedWidth: true },
-  "miscellaneous payment": { bucket: "purchase" },
-  withdrawal: { bucket: "purchase", noMerchant: true },
-  "crd. card bill payment": { bucket: "excluded", reason: "card_payment" },
-  "customer transfer cr.": { bucket: "excluded", reason: "transfer" },
-  "customer transfer dr.": { bucket: "excluded", reason: "transfer" },
-  deposit: { bucket: "excluded", reason: "income" },
-  "payroll deposit": { bucket: "excluded", reason: "income" },
-  "returned cheque": { bucket: "excluded", reason: "income" },
-  interest: { bucket: "excluded", reason: "interest" },
-  "abm withdrawal": { bucket: "excluded", reason: "cash" },
-  "service charge": { bucket: "excluded", reason: "bank_fee" }
-};
-
-// The key for a row's merchant text: card rows are in the fixed-width layout (a blank
-// Sub-description, where the text is the Description, isn't).
-function scotiaKey(bankKind, text) {
-  const rule = SCOTIA_LABELS[bankKind];
-  const isLabel = String(text ?? "").trim().toLowerCase().replace(/\s+/g, " ") === bankKind;
-  return merchantKey(text, { fixedWidth: Boolean(rule?.fixedWidth) && !isLabel });
-}
-const keyOf = scotiaKey;
-
-const scotiaChequing = {
-  id: "scotia_chequing",
-  key: scotiaKey,
-  label: "Scotiabank chequing",
-  header: ["Filter", "Date", "Description", "Sub-description", "Type of Transaction", "Amount", "Balance"],
-  // One CSV row -> a transaction (before the occurrence index), or { skip: reason }.
-  read(cells) {
-    const [, dateText, labelText, detailText, , amountText] = cells;
-    const date = isoDate(dateText);
-    const amount = cents(amountText);
-    if (!date) return { skip: "a date that isn't YYYY-MM-DD" };
-    if (amount === null) return { skip: "an amount that isn't a number" };
-    if (amount === 0) return { ignore: true }; // a $0.00 service charge: nothing happened
-    const bankKind = String(labelText ?? "").trim().toLowerCase().replace(/\s+/g, " ").slice(0, 60);
-    if (!bankKind) return { skip: "no description" };
-    let rule = SCOTIA_LABELS[bankKind] || { bucket: "purchase", noMerchant: true, unknown: true };
-    let detail = cleanDescription(detailText);
-    // A blank Sub-description: the Description is the merchant text.
-    const merchantText = detail ? detailText : labelText;
-    let description = cleanDescription(detail ? detailText : bankKind) || bankKind;
-    // "Pc From <name>" / "Pc To <name>": a transfer between people. The name isn't kept.
-    if (/^pc (from|to)\b/i.test(detail)) {
-      rule = { bucket: "excluded", reason: "transfer" };
-      description = "Pc transfer";
-      detail = description;
-    } else if (bankKind === "deposit" && /e-?transfer rtn\b/i.test(detail)) {
-      rule = { bucket: "excluded", reason: "e_transfer_return" };
-    }
-    const eTransfer = bankKind === "withdrawal" && /e-?transfer/i.test(detail);
-    return {
-      date,
-      description,
-      bankKind,
-      amountCents: -amount,
-      eTransfer,
-      unknownLabel: Boolean(rule.unknown),
-      bucket: rule.bucket,
-      excludedReason: rule.bucket === "excluded" ? rule.reason : null,
-      // Rows with no merchant (e-transfers, blank withdrawals) get no key: classified one by one.
-      // merchantText is kept (numbers masked) so the key can be recomputed if the rules change.
-      merchantText: rule.bucket === "purchase" && !rule.noMerchant ? maskLongDigits(merchantText) : null,
-      merchantKey: rule.bucket === "purchase" && !rule.noMerchant ? keyOf(bankKind, merchantText) : ""
-    };
-  }
-};
-
-// Add a credit card format here, with its own exact header (and its own key(bankKind, text)).
-const FORMATS = [scotiaChequing];
-
-// A saved row's key under the current rules, from its format and merchant text.
-function keyFor(formatId, bankKind, merchantText) {
-  const format = FORMATS.find((f) => f.id === formatId);
-  return format && merchantText ? format.key(bankKind, merchantText) : null;
-}
-
 function sameHeader(cells, header) {
   return cells.length >= header.length &&
     header.every((name, i) => String(cells[i] ?? "").trim().toLowerCase() === name.toLowerCase()) &&
@@ -176,33 +84,31 @@ function sameHeader(cells, header) {
 }
 
 // Lines before the header (a title such as "Preferred_Package") are skipped; the header is
-// the first line that is exactly one format's columns.
+// the first line that is exactly one format's columns (core/budget-formats/).
 const HEADER_SEARCH = 10;
 
-// text -> { format, transactions, skipped: [{ line, reason }], ignored, unknownLabels: [label] }
-function readStatement(text) {
-  const rows = parseCsvLines(text);
-  if (!rows.length) throw new BudgetCsvError("The file is empty.");
-  let headerAt = -1;
-  let format = null;
-  for (let i = 0; i < Math.min(rows.length, HEADER_SEARCH) && !format; i += 1) {
-    format = FORMATS.find((candidate) => sameHeader(rows[i].cells, candidate.header)) || null;
-    if (format) headerAt = i;
-  }
-  if (!format) {
-    throw new BudgetCsvError(`This file's columns don't match a supported export (${FORMATS.map((f) => f.label).join(", ")}). Nothing was imported.`);
-  }
-  const body = rows.slice(headerAt + 1);
-  if (body.length > MAX_ROWS) throw new BudgetCsvError(`The file has more than ${MAX_ROWS} rows. Export a shorter date range.`);
+// The cells of a format's data rows -> { transactions, skipped: [{ line, reason }], ignored,
+// pending, unknownLabels, cardLast4 }. format.read(cells) gives one row, or { skip: reason },
+// { ignore: true } ($0.00) or { pending: true } (comes back later as posted).
+// The same date + description + amount more than once in one file is kept, numbered
+// (occurrence 1, 2, ...): uploading an overlapping file adds none of them twice.
+function parseRows(format, rows) {
+  if (rows.length > MAX_ROWS) throw new BudgetCsvError(`The file has more than ${MAX_ROWS} rows. Export a shorter date range.`);
   const transactions = [];
   const skipped = [];
   let ignored = 0;
+  let pending = 0;
   const unknownLabels = new Set();
+  const cardLast4 = new Set();
   const seen = new Map();
-  body.forEach(({ cells, line }) => {
+  rows.forEach(({ cells, line }) => {
     const read = format.read(cells);
     if (read.ignore) {
       ignored += 1;
+      return;
+    }
+    if (read.pending) {
+      pending += 1;
       return;
     }
     if (read.skip) {
@@ -210,14 +116,17 @@ function readStatement(text) {
       return;
     }
     if (read.unknownLabel) unknownLabels.add(read.bankKind);
-    // The same date + description + amount more than once in this file: keep each one.
+    if (read.cardLast4) cardLast4.add(read.cardLast4);
     const dedupeKey = `${read.date}|${read.description}|${read.amountCents}`;
     const occurrence = (seen.get(dedupeKey) || 0) + 1;
     seen.set(dedupeKey, occurrence);
-    const { unknownLabel, ...transaction } = read;
+    const { unknownLabel, cardLast4: _last4, ...transaction } = read;
     transactions.push({ ...transaction, occurrence });
   });
-  return { format: format.id, transactions, skipped, ignored, unknownLabels: [...unknownLabels] };
+  return { transactions, skipped, ignored, pending, unknownLabels: [...unknownLabels], cardLast4: [...cardLast4] };
 }
 
-module.exports = { BudgetCsvError, FORMATS, keyFor, MAX_ROWS, SCOTIA_LABELS, cents, parseCsv, readStatement };
+// Lower case, spaces collapsed: how bank labels and descriptions are compared.
+const label = (value) => String(value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+
+module.exports = { BudgetCsvError, HEADER_SEARCH, MAX_ROWS, cents, isoDate, label, parseCsv, parseCsvLines, parseRows, sameHeader };
