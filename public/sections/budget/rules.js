@@ -49,7 +49,8 @@ export async function renderRules(root, { api, setTitle, setBack }) {
     return el("li", { class: "bg-rule" },
       el("div", { class: "bg-rule-head" },
         el("code", { class: "bg-key" }, rule.merchantKey),
-        el("span", { class: "muted bg-small" }, `${SOURCES[rule.source] || rule.source} · ${rule.transactions} purchase${rule.transactions === 1 ? "" : "s"}`)),
+        el("span", { class: "muted bg-small" }, `${SOURCES[rule.source] || rule.source} · ${rule.transactions} purchase${rule.transactions === 1 ? "" : "s"}`),
+        rule.stale ? el("span", { class: "bg-small bg-warn" }, "Saved before merchant names changed and matches nothing now: upload that CSV again to update it, or delete it.") : null),
       el("div", { class: "bg-row" }, select, remove));
   }
 

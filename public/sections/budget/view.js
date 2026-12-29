@@ -251,6 +251,17 @@ async function renderMonth(root, { api, navigate }) {
       el("ul", { class: "bg-tx-list" }, data.excluded.map((t) => txRow(t))));
   }
 
+  // Card holds and the credits that cancelled them: closed (hidden) unless opened.
+  function reversed() {
+    const rows = data.reversed || [];
+    if (!rows.length) return null;
+    const pairs = Math.ceil(rows.length / 2);
+    return el("details", { class: "card bg-block bg-excluded" },
+      el("summary", { class: "bg-h2" }, `Holds and reversals (${pairs} pair${pairs === 1 ? "" : "s"}) · not counted`),
+      el("p", { class: "muted bg-small" }, "A charge and the credit that cancelled it within 3 days. “Back to To classify” puts both back."),
+      el("ul", { class: "bg-tx-list" }, rows.map((t) => txRow(t))));
+  }
+
   // ---- Upload and sync ----
 
   const fileInput = el("input", { type: "file", accept: ".csv,text/csv", class: "bg-file", id: "bg-file" });
@@ -270,6 +281,9 @@ async function renderMonth(root, { api, navigate }) {
           el("li", {}, `${made.sorted} sorted by your rules or obvious merchants`),
           made.suggested ? el("li", {}, `${made.suggested} sorted from suggestions: see Check these`) : null,
           el("li", {}, `${made.excluded} excluded (transfers, payments, deposits…)`),
+          made.reversed ? el("li", {}, `${made.reversed} card hold${made.reversed === 1 ? "" : "s"} matched with ${made.reversed === 1 ? "its" : "their"} reversal: hidden, not counted`) : null,
+          made.rekeyed ? el("li", {}, `${made.rekeyed} earlier rows given updated merchant names`) : null,
+          made.ignored ? el("li", {}, `${made.ignored} $0.00 row${made.ignored === 1 ? "" : "s"} ignored`) : null,
           el("li", {}, `${made.toClassify} to classify`),
           made.skipped ? el("li", {}, `${made.skipped} rows skipped (unreadable date or amount)`) : null,
           made.unknownLabels.length ? el("li", {}, `New bank labels, sent to To classify: ${made.unknownLabels.join(", ")}`) : null),
@@ -393,6 +407,7 @@ async function renderMonth(root, { api, navigate }) {
       checkThese(),
       toClassify(),
       excluded(),
+      reversed(),
       el("section", { class: "card bg-block bg-settings" },
         el("label", { class: "bg-tick" }, autoExclude, el("span", {}, "Auto-exclude e-transfers in future imports")),
         bootstrap,

@@ -28,7 +28,8 @@ export function shortDate(date) {
 
 const EXCLUDED_REASONS = {
   income: "money in", transfer: "transfer", card_payment: "card payment", cash: "cash",
-  bank_fee: "bank fee", interest: "interest", e_transfer: "e-transfer", manual: "excluded by you"
+  bank_fee: "bank fee", interest: "interest", e_transfer: "e-transfer", manual: "excluded by you",
+  e_transfer_return: "returned e-transfer", reversed: "hold reversed"
 };
 // Why a row is where it is.
 export function reasonLabel(t) {

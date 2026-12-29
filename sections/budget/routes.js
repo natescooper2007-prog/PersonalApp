@@ -9,7 +9,8 @@ const { useClaude: defaultUseClaude } = require("../../core/claude-usage");
 const { createSheetsClient } = require("../../core/google-sheets");
 const { BudgetCsvError, readStatement } = require("../../core/budget-csv");
 const { createBudgetSuggester } = require("../../core/budget-suggest");
-const { bootstrapReport } = require("../../core/budget-bootstrap");
+const { bootstrapReport, ruleFlags } = require("../../core/budget-bootstrap");
+const { rekey, staleRuleIds } = require("../../core/budget-rekey");
 const layout = require("../../core/budget-layout");
 const store = require("../../core/budget-store");
 const { BudgetSyncError, createBudgetSync } = require("../../core/budget-sync");
@@ -51,6 +52,7 @@ function transaction(row) {
     eTransfer: row.e_transfer,
     bucket: row.bucket,
     excludedReason: row.excluded_reason,
+    pairedId: row.paired_id || null,
     categoryId: row.category_id,
     classifiedBy: row.classified_by,
     needsCheck: row.needs_check,
@@ -93,8 +95,10 @@ function createRouter({
   };
 
   // Every route: the defaults exist before anything is read.
+  // First use, and keys from an older version of the key rules brought up to date (rules follow).
   async function ready(req) {
     await store.ensureSetup(db(), req.user.id);
+    await rekey(db(), req.user.id);
     return req.user.id;
   }
 
@@ -150,9 +154,10 @@ function createRouter({
     let unnecessary = 0;
     let unclassified = 0;
     const excluded = [];
+    const reversed = []; // holds and their reversals: hidden by default
     for (const row of inMonth) {
       if (row.bucket === "excluded") {
-        excluded.push(transaction(row));
+        (row.excluded_reason === "reversed" ? reversed : excluded).push(transaction(row));
         continue;
       }
       if (!row.category_id) {
@@ -202,6 +207,7 @@ function createRouter({
       })),
       totals: { necessaryCents: necessary, unnecessaryCents: unnecessary, totalCents: necessary + unnecessary, unclassifiedCents: unclassified },
       excluded,
+      reversed,
       toClassify,
       toClassifySingle: single,
       toClassifyCount: open.filter((r) => r.bucket === "purchase" && !r.category_id).length,
@@ -254,6 +260,7 @@ function createRouter({
       import: {
         id: result.importId, read: result.read, added: result.added, duplicates: result.duplicates, excluded: result.excluded,
         sorted: counts.sorted, suggested: suggested.applied, toClassify: counts.open,
+        reversed: result.reversed, rekeyed: result.rekeyed, ignored: statement.ignored,
         skipped: statement.skipped.length, unknownLabels: statement.unknownLabels
       },
       suggestionsError: suggested.error || null
@@ -438,8 +445,9 @@ function createRouter({
       `SELECT r.id::text AS id, r.merchant_key, r.category_id::text AS category_id, r.source, r.updated_at,
          (SELECT COUNT(*)::int FROM budget_transactions t WHERE t.user_id = r.user_id AND t.merchant_key = r.merchant_key) AS transactions
        FROM merchant_rules r WHERE r.user_id = $1 ORDER BY r.merchant_key`, [userId]);
+    const stale = await staleRuleIds(db(), userId);
     res.json({
-      rules: rows.map((r) => ({ id: r.id, merchantKey: r.merchant_key, categoryId: r.category_id, source: r.source, updatedAt: r.updated_at, transactions: r.transactions, obvious: Boolean(obviousDefault(r.merchant_key)) })),
+      rules: rows.map((r) => ({ id: r.id, merchantKey: r.merchant_key, categoryId: r.category_id, source: r.source, updatedAt: r.updated_at, transactions: r.transactions, obvious: Boolean(obviousDefault(r.merchant_key)), stale: stale.has(r.id) })),
       categories: (await store.categoriesOf(db(), userId)).map((c) => ({ id: c.id, name: c.name, necessary: c.necessary }))
     });
   }));
@@ -519,12 +527,12 @@ function createRouter({
       unmatched: report.unmatched.map((t) => ({ ...row(t), note: t.note })),
       tabOnly: report.tabOnly,
       otherColumns: report.otherColumns,
-      // A rule that disagrees with the obvious-merchants list is flagged (and starts unticked).
-      rules: report.rules.map((r) => {
-        const defaultKey = obviousDefault(r.merchantKey);
-        const obvious = defaultKey ? categories.find((c) => c.default_key === defaultKey) : null;
-        return { merchantKey: r.merchantKey, category: name.get(r.categoryId), differsFrom: obvious && obvious.id !== r.categoryId ? obvious.name : null };
-      })
+      // Rules that start unticked, with the reason: one that disagrees with the obvious-merchants
+      // list, or a merchant with other purchases in these months that aren't in the tab, unless
+      // the obvious list puts it in the same category.
+      rules: report.rules.map((r) => ({
+        merchantKey: r.merchantKey, category: name.get(r.categoryId), missing: r.missing, ...ruleFlags(r, categories, obviousDefault)
+      }))
     });
   }));
 

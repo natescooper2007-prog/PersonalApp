@@ -63,7 +63,9 @@ async function buildPlan(db, sheets, userId, { startMonth, today }) {
   const categories = await categoriesOf(db, userId);
   const startDate = `${startMonth}-01`;
   const { rows: transactions } = await db.query(
+    // (A hold and its reversal never go to the sheet, unless one was written there before.)
     `SELECT ${TX_COLUMNS} FROM budget_transactions t WHERE t.user_id = $1 AND t.local_date >= $2::date
+       AND (t.excluded_reason IS DISTINCT FROM 'reversed' OR t.synced_at IS NOT NULL)
      ORDER BY t.local_date, t.id`, [userId, startDate]);
   const tabs = await sheets.listTabs();
   const titles = tabs.map((tab) => tab.title);

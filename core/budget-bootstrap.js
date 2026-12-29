@@ -81,8 +81,31 @@ function bootstrapReport({ transactions, columns, categories, rules = new Map() 
     unmatched,
     tabOnly,
     otherColumns,
-    rules: [...newRules].map(([merchantKey, categoryId]) => ({ merchantKey, categoryId }))
+    // missing = the merchant's other purchases in these months that aren't in the tab (they
+    // may belong to another category, e.g. a train ticket vs food on board).
+    rules: [...newRules].map(([merchantKey, categoryId]) => ({
+      merchantKey, categoryId, missing: unmatched.filter((t) => t.merchantKey === merchantKey).length
+    }))
   };
 }
 
-module.exports = { bootstrapReport };
+// Which proposed rules start unticked, and why: one that disagrees with the obvious-merchants
+// list, or a merchant with other purchases in these months that aren't in the tab, unless the
+// obvious list puts it in the same category (UBER TRIP -> Transportation stays ticked).
+// rule: { merchantKey, categoryId, missing }; categories: [{ id, name, default_key }];
+// obviousDefault: key -> default_key or null.
+function ruleFlags(rule, categories, obviousDefault) {
+  const nameOf = (id) => categories.find((c) => c.id === id)?.name;
+  const defaultKey = obviousDefault(rule.merchantKey);
+  const obvious = defaultKey ? categories.find((c) => c.default_key === defaultKey) : null;
+  const differsFrom = obvious && obvious.id !== rule.categoryId ? obvious.name : null;
+  const agrees = Boolean(obvious && obvious.id === rule.categoryId);
+  const untick = differsFrom
+    ? `The obvious-merchants list says ${differsFrom}: check this one`
+    : rule.missing && !agrees
+      ? `${rule.missing} other purchase${rule.missing === 1 ? "" : "s"} from this merchant ${rule.missing === 1 ? "isn't" : "aren't"} in the tab, so it may not always be ${nameOf(rule.categoryId)}`
+      : null;
+  return { differsFrom, untick };
+}
+
+module.exports = { bootstrapReport, ruleFlags };

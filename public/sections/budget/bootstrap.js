@@ -34,8 +34,8 @@ export async function renderBootstrap(root, { api, setTitle, setBack, navigate }
     note ? el("p", { class: "muted bg-small" }, note) : null,
     items.length ? el("ul", { class: "bg-tx-list" }, items.map(render)) : el("p", { class: "muted" }, "None."));
 
-  // One tick per rule; ones that disagree with the obvious-merchants list start unticked.
-  const ticks = report.rules.map((rule) => ({ rule, box: el("input", { type: "checkbox", class: "bg-check-input", checked: !rule.differsFrom, "aria-label": `Save ${rule.merchantKey} → ${rule.category}` }) }));
+  // One tick per rule; flagged ones (the server says why) start unticked.
+  const ticks = report.rules.map((rule) => ({ rule, box: el("input", { type: "checkbox", class: "bg-check-input", checked: !rule.untick, "aria-label": `Save ${rule.merchantKey} → ${rule.category}` }) }));
   const save = el("button", { type: "button", class: "button button-primary bg-wide" });
   const label = () => {
     const n = ticks.filter((t) => t.box.checked).length;
@@ -72,7 +72,7 @@ export async function renderBootstrap(root, { api, setTitle, setBack, navigate }
     section("Rules to save", ticks, ({ rule, box }) => el("li", { class: "bg-report-row" },
       el("label", { class: "bg-tick" }, box, el("span", { class: "bg-tx-main" },
         el("code", { class: "bg-key" }, rule.merchantKey),
-        rule.differsFrom ? el("span", { class: "muted bg-small" }, `The obvious-merchants list says ${rule.differsFrom}: check this one`) : null)),
+        rule.untick ? el("span", { class: "muted bg-small" }, rule.untick) : null)),
       el("span", {}, rule.category)), "Untick any rule you don't want. Unticked merchants stay as they are."),
     section("Matched", report.matched, (t) => line(t, t.category)),
     section("Ambiguous", report.ambiguous, (t) => line(t, `${t.reason}: ${t.candidates.join(" or ")}`)),

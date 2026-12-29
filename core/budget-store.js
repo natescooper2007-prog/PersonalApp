@@ -2,11 +2,19 @@
 // one person: each function takes userId and filters by it, and the tables' two-column
 // foreign keys stop a row from pointing at anyone else's category or import.
 const { DEFAULT_CATEGORIES, canAutoApply, classify, obviousDefault } = require("./budget-classify");
+const { findReversals } = require("./budget-reversals");
+const { KEY_VERSION } = require("./budget-normalize");
+const { rekey } = require("./budget-rekey");
 
 const TX_COLUMNS = `t.id::text AS id, t.local_date::text AS local_date, t.description, t.merchant_key, t.bank_kind,
   t.amount_cents, t.occurrence, t.e_transfer, t.bucket, t.excluded_reason, t.category_id::text AS category_id,
   t.classified_by, t.needs_check, t.candidate_ids::text[] AS candidate_ids, t.sheet_category, t.category_changed_at,
-  t.synced_at, t.conflict_category, t.updated_at, t.import_id::text AS import_id`;
+  t.synced_at, t.conflict_category, t.updated_at, t.import_id::text AS import_id, t.paired_id::text AS paired_id`;
+
+// SQL for the version of a merchant key ($1 = user): the newest of the person's rows that
+// have it, so a rule made from a row imported before a key change can follow it later.
+const KEY_VERSION_OF = (param) =>
+  `COALESCE((SELECT MAX(key_version) FROM budget_transactions WHERE user_id = $1 AND merchant_key = ${param}), ${KEY_VERSION})`;
 
 // First use: the settings row, and the default categories copied into the person's own rows.
 async function ensureSetup(db, userId) {
@@ -57,7 +65,7 @@ async function importStatement(db, userId, statement, { autoExcludeETransfers = 
        VALUES ($1, $2, $3, $4, $5) RETURNING id::text AS id`,
       [userId, statement.format, statement.transactions.length, dates[0] || null, dates[dates.length - 1] || null]
     );
-    const columns = { date: [], description: [], key: [], kind: [], amount: [], occurrence: [], eTransfer: [], bucket: [], reason: [], category: [], by: [] };
+    const columns = { date: [], description: [], text: [], key: [], kind: [], amount: [], occurrence: [], eTransfer: [], bucket: [], reason: [], category: [], by: [] };
     for (const t of statement.transactions) {
       let bucket = t.bucket;
       let reason = t.excludedReason;
@@ -69,6 +77,7 @@ async function importStatement(db, userId, statement, { autoExcludeETransfers = 
       columns.date.push(t.date);
       columns.description.push(t.description);
       columns.key.push(t.merchantKey || "");
+      columns.text.push(t.merchantText || null);
       columns.kind.push(t.bankKind);
       columns.amount.push(t.amountCents);
       columns.occurrence.push(t.occurrence);
@@ -78,24 +87,36 @@ async function importStatement(db, userId, statement, { autoExcludeETransfers = 
       columns.category.push(sorted ? sorted.categoryId : null);
       columns.by.push(sorted ? sorted.classifiedBy : null);
     }
-    const { rows: added } = await client.query(
+    const { rows: returned } = await client.query(
       `INSERT INTO budget_transactions (user_id, import_id, local_date, description, merchant_key, bank_kind, amount_cents,
-         occurrence, e_transfer, bucket, excluded_reason, category_id, classified_by, category_changed_at)
-       SELECT $1, $2, d, descr, k, kind, amount, occ, et, b, r, c, cb, CASE WHEN c IS NULL THEN NULL ELSE NOW() END
+         occurrence, e_transfer, bucket, excluded_reason, category_id, classified_by, category_changed_at, merchant_text, key_version)
+       SELECT $1, $2, d, descr, k, kind, amount, occ, et, b, r, c, cb, CASE WHEN c IS NULL THEN NULL ELSE NOW() END, mt, $15
        FROM unnest($3::date[], $4::text[], $5::text[], $6::text[], $7::int[], $8::smallint[], $9::boolean[], $10::text[],
-         $11::text[], $12::bigint[], $13::text[]) AS x(d, descr, k, kind, amount, occ, et, b, r, c, cb)
-       ON CONFLICT (user_id, local_date, description, amount_cents, occurrence) DO NOTHING
-       RETURNING id::text AS id, bucket`,
+         $11::text[], $12::bigint[], $13::text[], $14::text[]) AS x(d, descr, k, kind, amount, occ, et, b, r, c, cb, mt)
+       ON CONFLICT (user_id, local_date, description, amount_cents, occurrence) DO UPDATE
+         SET merchant_text = EXCLUDED.merchant_text, import_id = EXCLUDED.import_id
+         WHERE budget_transactions.merchant_text IS NULL AND EXCLUDED.merchant_text IS NOT NULL
+           AND budget_transactions.key_version < EXCLUDED.key_version
+       RETURNING id::text AS id, bucket, (xmax = 0) AS inserted`,
       [userId, made.id, columns.date, columns.description, columns.key, columns.kind, columns.amount, columns.occurrence,
-        columns.eTransfer, columns.bucket, columns.reason, columns.category, columns.by]
+        columns.eTransfer, columns.bucket, columns.reason, columns.category, columns.by, columns.text, KEY_VERSION]
     );
+    // A row already here from before merchant text was saved gets its text (not counted as
+    // added); then every row from an older key version gets its new key, and rules follow.
+    const added = returned.filter((row) => row.inserted);
+    const { transactions: rekeyed, rules: rulesMoved } = await rekey(client, userId, { alsoSort: added.map((row) => row.id) });
     const excluded = added.filter((row) => row.bucket === "excluded").length;
     await client.query(
       "UPDATE budget_imports SET added = $3, duplicates = $4, excluded = $5 WHERE user_id = $1 AND id = $2",
       [userId, made.id, added.length, statement.transactions.length - added.length, excluded]
     );
+    const reversed = await pairReversals(client, userId);
     await client.query("COMMIT");
-    return { importId: made.id, read: statement.transactions.length, added: added.length, duplicates: statement.transactions.length - added.length, excluded, ids: added.map((row) => row.id) };
+    return {
+      importId: made.id, read: statement.transactions.length, added: added.length,
+      duplicates: statement.transactions.length - added.length, excluded, rekeyed, rulesMoved, reversed,
+      ids: added.map((row) => row.id)
+    };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});
     throw error;
@@ -110,8 +131,9 @@ async function importStatement(db, userId, statement, { autoExcludeETransfers = 
 async function applyAlways(db, userId, merchantKey, categoryId, { source = "user", changedId = null, changedBy = null } = {}) {
   if (!merchantKey) throw Object.assign(new Error("This transaction has no merchant to remember. Use “Just this”."), { status: 400 });
   await db.query(
-    `INSERT INTO merchant_rules (user_id, merchant_key, category_id, source) VALUES ($1, $2, $3, $4)
-     ON CONFLICT (user_id, merchant_key) DO UPDATE SET category_id = EXCLUDED.category_id, source = EXCLUDED.source, updated_at = NOW()`,
+    `INSERT INTO merchant_rules (user_id, merchant_key, category_id, source, key_version) VALUES ($1, $2, $3, $4, ${KEY_VERSION_OF("$2")})
+     ON CONFLICT (user_id, merchant_key) DO UPDATE SET category_id = EXCLUDED.category_id, source = EXCLUDED.source,
+       key_version = EXCLUDED.key_version, updated_at = NOW()`,
     [userId, merchantKey, categoryId, source]
   );
   const { rowCount } = await db.query(
@@ -126,8 +148,19 @@ async function applyAlways(db, userId, merchantKey, categoryId, { source = "user
   return rowCount;
 }
 
+// Half of a reversed pair put back by the person: both halves go back to To classify and are
+// never paired again.
+async function unpair(db, userId, id) {
+  await db.query(
+    `UPDATE budget_transactions SET bucket = 'purchase', excluded_reason = NULL, paired_id = NULL, no_pair = TRUE,
+       category_id = NULL, classified_by = NULL, category_changed_at = NOW(), updated_at = NOW()
+     WHERE user_id = $1 AND excluded_reason = 'reversed'
+       AND (id = $2 OR id = (SELECT paired_id FROM budget_transactions WHERE user_id = $1 AND id = $2))`, [userId, id]);
+}
+
 // "Just this": one row into a category (or out of Excluded into it).
 async function setOne(db, userId, id, categoryId, { by = "manual" } = {}) {
+  await unpair(db, userId, id);
   const { rowCount } = await db.query(
     `UPDATE budget_transactions SET bucket = 'purchase', excluded_reason = NULL,
        category_changed_at = CASE WHEN category_id IS DISTINCT FROM $3 OR bucket <> 'purchase' THEN NOW() ELSE category_changed_at END,
@@ -138,14 +171,38 @@ async function setOne(db, userId, id, categoryId, { by = "manual" } = {}) {
   return rowCount;
 }
 
-// Into Excluded (not counted), or back out of it to To classify.
+// Holds and their reversals, over all of the person's rows (a hold and its reversal can be
+// in two imports): both excluded as 'reversed', each pointing at the other. -> pairs made.
+async function pairReversals(db, userId) {
+  const { rows } = await db.query(
+    `SELECT id::text AS id, local_date::text AS date, merchant_key, bank_kind, amount_cents, bucket, classified_by, no_pair
+     FROM budget_transactions WHERE user_id = $1 AND bucket = 'purchase' AND merchant_key <> '' AND NOT no_pair
+       AND classified_by IS DISTINCT FROM 'manual'`, [userId]);
+  const pairs = findReversals(rows.map((r) => ({
+    id: r.id, date: r.date, merchantKey: r.merchant_key, bankKind: r.bank_kind, amountCents: r.amount_cents,
+    bucket: r.bucket, classifiedBy: r.classified_by, noPair: r.no_pair
+  })));
+  if (!pairs.length) return 0;
+  await db.query(
+    `UPDATE budget_transactions t SET bucket = 'excluded', excluded_reason = 'reversed', paired_id = p.other,
+       category_changed_at = NOW(), category_id = NULL, classified_by = NULL, needs_check = FALSE, candidate_ids = '{}',
+       updated_at = NOW()
+     FROM unnest($2::bigint[], $3::bigint[]) AS p(id, other)
+     WHERE t.user_id = $1 AND t.id = p.id`,
+    [userId, pairs.flatMap(([a, b]) => [a, b]), pairs.flatMap(([a, b]) => [b, a])]);
+  return pairs.length;
+}
+
+// Into Excluded (not counted), or back out of it to To classify. Putting back half of a
+// reversed pair puts back both, and they're never paired again.
 async function setExcluded(db, userId, id, excluded, { by = "manual" } = {}) {
+  await unpair(db, userId, id);
   const { rowCount } = await db.query(
     excluded
       ? `UPDATE budget_transactions SET bucket = 'excluded',
            excluded_reason = CASE WHEN e_transfer THEN 'e_transfer' ELSE 'manual' END,
            category_changed_at = CASE WHEN bucket <> 'excluded' THEN NOW() ELSE category_changed_at END,
-           category_id = NULL, classified_by = $3, needs_check = FALSE, updated_at = NOW()
+           category_id = NULL, classified_by = $3, needs_check = FALSE, paired_id = NULL, updated_at = NOW()
          WHERE user_id = $1 AND id = $2`
       : `UPDATE budget_transactions SET bucket = 'purchase', excluded_reason = NULL, category_id = NULL, classified_by = NULL,
            category_changed_at = CASE WHEN bucket <> 'purchase' THEN NOW() ELSE category_changed_at END, updated_at = NOW()
@@ -203,9 +260,10 @@ async function suggest(db, userId, { suggester, useClaude, ids = null }) {
       const idOf = new Map(categories.map((c) => [c.name, c.id]));
       for (const [key, answer] of answers) {
         await db.query(
-          `INSERT INTO budget_suggestions (user_id, merchant_key, category_id, certain, well_known) VALUES ($1, $2, $3, $4, $5)
+          `INSERT INTO budget_suggestions (user_id, merchant_key, category_id, certain, well_known, key_version)
+           VALUES ($1, $2, $3, $4, $5, ${KEY_VERSION_OF("$2")})
            ON CONFLICT (user_id, merchant_key) DO UPDATE SET category_id = EXCLUDED.category_id, certain = EXCLUDED.certain,
-             well_known = EXCLUDED.well_known, created_at = NOW()`,
+             well_known = EXCLUDED.well_known, key_version = EXCLUDED.key_version, created_at = NOW()`,
           [userId, key, idOf.get(answer.category), answer.certain, answer.wellKnown]
         );
       }
@@ -237,5 +295,6 @@ async function suggest(db, userId, { suggester, useClaude, ids = null }) {
 }
 
 module.exports = {
+  pairReversals,
   TX_COLUMNS, applyAlways, byDefaultOf, categoriesOf, ensureSetup, importStatement, resortKey, rulesOf, setExcluded, setOne, settingsOf, suggest
 };

@@ -10,13 +10,18 @@ const path = require("node:path");
 const { PASSWORD, giveEverything, sections, start } = require("./helpers/app");
 const { fakeSheets } = require("./helpers/fake-budget-sheets");
 const { readStatement, parseCsv, BudgetCsvError } = require("../core/budget-csv");
-const { merchantKey, cleanDescription } = require("../core/budget-normalize");
+const { KEY_VERSION, merchantKey, cleanDescription } = require("../core/budget-normalize");
 const { obviousDefault, alwaysAsk, canAutoApply, OBVIOUS } = require("../core/budget-classify");
-const { bootstrapReport } = require("../core/budget-bootstrap");
+const { bootstrapReport, ruleFlags } = require("../core/budget-bootstrap");
+const { resolve } = require("../core/budget-rekey");
 const layout = require("../core/budget-layout");
 const { createBudgetSuggester, requestBody } = require("../core/budget-suggest");
+const { findReversals } = require("../core/budget-reversals");
 
 const FIXTURE = fs.readFileSync(path.join(__dirname, "fixtures", "scotiabank-sample.csv"), "utf8");
+// The real export's row shapes, invented amounts and names: a title line before the header,
+// Uber services, older rows with no card prefix, cities glued onto the name, holds.
+const SHAPES = fs.readFileSync(path.join(__dirname, "fixtures", "scotiabank-shapes.csv"), "utf8");
 const HEADER = "Filter,Date,Description,Sub-description,Type of Transaction,Amount,Balance";
 const SHEET_ID = "test-budget-sheet-id-0123456789";
 
@@ -57,7 +62,7 @@ test("CSV: the export's columns, BOM and CRLF; purchases, refunds as negatives, 
   const by = (key) => transactions.filter((tx) => tx.merchantKey === key);
   assert.deepEqual(by("TIM HORTONS").map((tx) => tx.amountCents), [425, 610], "spending is positive");
   assert.deepEqual(by("STEAMGAMES.COM").map((tx) => tx.amountCents), [1999, -1999], "a return is negative in its category");
-  assert.deepEqual(by("UBER CANADA/UBERTRIP").map((tx) => tx.amountCents).sort((a, b) => a - b), [-715, 715], "a correction is a refund");
+  assert.deepEqual(by("UBER TRIP").map((tx) => tx.amountCents).sort((a, b) => a - b), [-315, 715], "a correction is a refund");
   const reasons = Object.fromEntries(transactions.filter((tx) => tx.bucket === "excluded").map((tx) => [tx.bankKind, tx.excludedReason]));
   assert.deepEqual(reasons, {
     "crd. card bill payment": "card_payment", deposit: "income", "customer transfer cr.": "transfer", "customer transfer dr.": "transfer",
@@ -67,12 +72,12 @@ test("CSV: the export's columns, BOM and CRLF; purchases, refunds as negatives, 
   assert.equal(eTransfer.bucket, "purchase");
   assert.equal(eTransfer.merchantKey, "", "an e-transfer has no merchant to learn");
   for (const tx of transactions) assert.equal(/\d{8,}/.test(tx.description + tx.merchantKey), false, `${tx.description} has a long digit run`);
-  assert.equal(transactions.find((tx) => tx.bankKind === "customer transfer cr.").description, "Pc From", "the account number is gone");
+  assert.equal(transactions.find((tx) => tx.bankKind === "customer transfer cr.").description, "Pc transfer", "the account number (or name) is gone");
   // Nothing of the Filter or Balance columns is kept.
   assert.equal(JSON.stringify(transactions).includes("statement period"), false);
   assert.equal(JSON.stringify(transactions).includes("1199.06"), false);
   // The same date + description + amount twice in one file: both kept.
-  assert.deepEqual(by("COINAMATIC RUE TEST").map((tx) => tx.occurrence), [1, 2]);
+  assert.deepEqual(by("COINAMATIC").map((tx) => tx.occurrence), [1, 2]);
 
   assert.throws(() => readStatement("Date,Amount\n2026-01-01,5"), BudgetCsvError, "another bank's columns are refused");
   assert.throws(() => readStatement(""), BudgetCsvError);
@@ -86,19 +91,19 @@ test("merchant keys: store numbers, ids and locations go", () => {
   assert.equal(merchantKey("Apos Tim Hortons #12     Montr ", { fixedWidth: true }), "TIM HORTONS");
   assert.equal(merchantKey("Fpos Tim Hortons #4321   Toron ", { fixedWidth: true }), "TIM HORTONS");
   assert.equal(merchantKey("Opos Via Rail/12w34m     Montr ", { fixedWidth: true }), "VIA RAIL");
-  assert.equal(merchantKey("Coinamatic-1234 Rue Test Montr ", { fixedWidth: true }), "COINAMATIC RUE TEST");
+  assert.equal(merchantKey("Coinamatic-1234 Rue Test Montr ", { fixedWidth: true }), "COINAMATIC");
   assert.equal(merchantKey("123456789012345 Bixi Montreal ", { fixedWidth: true }), "BIXI");
   assert.equal(merchantKey("Opos 12.34 Sq *Fake Shop  Toron ", { fixedWidth: true }), "FAKE SHOP");
 });
 
 test("obvious merchants: written by hand, only clear ones; pharmacies, Costco and corner stores always ask", () => {
   assert.equal(obviousDefault("STM"), "transportation");
-  assert.equal(obviousDefault("UBER CANADA/UBERTRIP"), "transportation");
+  assert.equal(obviousDefault("UBER TRIP"), "transportation");
   assert.equal(obviousDefault("METRO PLUS"), "grocceries");
   assert.equal(obviousDefault("METROPOLIS"), null, "whole words only");
   assert.equal(obviousDefault("SPOTIFY"), "subscriptions");
-  assert.equal(obviousDefault("COINAMATIC RUE TEST"), "laundry");
-  for (const key of ["COSTCO WHOLESALE", "PHARMAPRIX", "REXALL PHARMACY", "AMAZON.CA", "DEPANNEUR GREEN", "COUCHE-TARD"]) {
+  assert.equal(obviousDefault("COINAMATIC"), "laundry");
+  for (const key of ["COSTCO WHOLESAL", "PHARMAPRIX", "REXALL PHARMACY", "AMAZON.CA", "DEPANNEUR GREEN", "COUCHE-TARD"]) {
     assert.equal(obviousDefault(key), null, key);
     assert.equal(alwaysAsk(key), true, key);
   }
@@ -115,7 +120,7 @@ test("Claude limits: certain + well-known chain, up to $150, never Gam, Clothes,
   assert.equal(canAutoApply({ ...ok, amountCents: 15001 }), false, "over $150");
   assert.equal(canAutoApply({ ...ok, certain: false }), false);
   assert.equal(canAutoApply({ ...ok, wellKnown: false }), false);
-  assert.equal(canAutoApply({ ...ok, key: "COSTCO WHOLESALE" }), false);
+  assert.equal(canAutoApply({ ...ok, key: "COSTCO WHOLESAL" }), false);
   for (const key of ["clothes", "house_things", "gam"]) assert.equal(canAutoApply({ ...ok, category: { default_key: key } }), false, key);
   assert.equal(canAutoApply({ ...ok, category: { default_key: null } }), false, "a category the person made or renamed");
   // What's sent: merchant keys, one amount each, category names. Nothing else.
@@ -155,10 +160,112 @@ test("bootstrap matcher: one category = a rule; several, too many, or a merchant
     categories: cats
   });
   assert.deepEqual(report.matched.map((m) => m.id), ["a", "b"]);
-  assert.deepEqual(report.rules, [{ merchantKey: "TIM", categoryId: "1" }]);
+  assert.deepEqual(report.rules, [{ merchantKey: "TIM", categoryId: "1", missing: 0 }]);
   assert.deepEqual(report.ambiguous.map((m) => [m.id, m.candidates.sort().join("+")]).sort(), [["c", "1+2"], ["d", "1+2"], ["e", "3+4"], ["g", "2"], ["h", "2"]]);
   assert.deepEqual(report.unmatched.map((m) => [m.id, m.note]), [["f", null], ["i", "Only in Gam, which isn't one of your categories"]]);
   assert.deepEqual(report.otherColumns, ["Gam"]);
+});
+
+test("real export shapes: title line, quoted commas, $0.00 rows, blank sub-description, Pc transfers, returned e-transfers", () => {
+  const { format, transactions, skipped, ignored } = readStatement(SHAPES);
+  assert.equal(format, "scotia_chequing", "the header is found after the title line");
+  assert.deepEqual(skipped, []);
+  assert.equal(ignored, 1, "the $0.00 service charge is ignored");
+  assert.equal(transactions.length, 24);
+  const byDate = (date, kind) => transactions.filter((t) => t.date === date && t.bankKind === kind);
+  assert.equal(byDate("2026-08-02", "pos purchase")[0].merchantKey, "ZWIFT, INC", "a quoted comma stays in the field");
+  assert.equal(byDate("2026-08-02", "miscellaneous payment")[0].merchantKey, "MISCELLANEOUS PAYMENT", "a blank Sub-description: the Description is the merchant");
+  const pc = transactions.filter((t) => t.description === "Pc transfer");
+  assert.deepEqual(pc.map((t) => [t.bucket, t.excludedReason, t.merchantKey]), [["excluded", "transfer", ""], ["excluded", "transfer", ""]]);
+  assert.equal(JSON.stringify(transactions).includes("Fakename"), false, "the other person's name isn't kept");
+  assert.equal(byDate("2026-08-07", "deposit")[0].excludedReason, "e_transfer_return");
+  assert.equal(byDate("2026-08-07", "payroll deposit")[0].excludedReason, "income");
+  // Without the title line it reads the same.
+  const plain = SHAPES.replace("Preferred_Package\r\n", "");
+  assert.equal(readStatement(plain).transactions.length, 24);
+  assert.throws(() => readStatement("Preferred_Package\r\nDate,Amount\r\n2026-08-01,1.00\r\n"), BudgetCsvError);
+});
+
+test("merchant keys: Uber keeps its service; card prefix or not, city glued or not, one store = one key", () => {
+  const key = (text) => merchantKey(text, { fixedWidth: true });
+  assert.equal(key("Opos Uber Canada/Ubertriptoron "), "UBER TRIP");
+  assert.equal(key("Opos Uber Canada/Ubereatstoron "), "UBER EATS");
+  assert.equal(key("Opos Uber Canada/Uberonemtoron "), "UBER ONE");
+  assert.equal(obviousDefault("UBER TRIP"), "transportation");
+  assert.equal(obviousDefault("UBER EATS"), null, "Uber Eats is classified by the person");
+  assert.equal(obviousDefault("VIA RAIL"), null, "Via Rail can be a ticket or food on board");
+  // Older rows have no prefix; the bank cuts the name at 15 (Apos), 20 (Opos, Fpos) or 25.
+  for (const text of ["Chipotle 1234            Toron ", "Apos Chipotle #5678      Toron ", "Fpos Chipotle 4321       Missi "]) assert.equal(key(text), "CHIPOTLE", text);
+  for (const text of ["Fpos Marche Ave Du Parc 2montr ", "Apos Marche Ave Du P     Montr ", "Marche Ave Du Parc 2     Montr "]) assert.equal(key(text), "MARCHE AVE DU P", text);
+  for (const text of ["Fpos Thorncrest Market Fotoron ", "Apos Thorncrest Mark     Toron ", "Thorncrest Market Food   Toron "]) assert.equal(key(text), "THORNCREST MARK", text);
+  for (const text of ["Opos Via Rail/Ab12cd     Montr ", "Opos Via Rail/Abcdef     Montr ", "Opos Via Rail            Montr "]) assert.equal(key(text), "VIA RAIL", text);
+  assert.equal(key("Apos Via Rail Canada     Montr "), "VIA RAIL", "on-board food is the same merchant as tickets: never automatic");
+  assert.equal(key("Opos Uber * Pending      Toron "), key("Opos Uber* Pending       Uber. "));
+});
+
+test("merchant keys: Steam with or without the processor's Wl * is one key, read before the cut", () => {
+  const key = (text) => merchantKey(text, { fixedWidth: true });
+  for (const text of ["Opos Wl *Steam Purchase  Bellevue ", "Opos Steam Purchase      Bellevue ", "Apos Wl *Steam Purchase  Belle ", "Steam Purchase           Belle "]) {
+    assert.equal(key(text), "STEAM", text);
+  }
+  assert.equal(key("Opos Steamgames.Com 12345678-9 "), "STEAMGAMES.COM", "the store site keeps its own key");
+});
+
+test("holds: a correction or return with the same key and amount within 3 days cancels one purchase", () => {
+  const { transactions } = readStatement(SHAPES);
+  const rows = transactions.map((t, i) => ({ ...t, id: String(i + 1) }));
+  const pairs = findReversals(rows);
+  const show = (id) => { const t = rows.find((r) => r.id === id); return `${t.merchantKey} ${t.date} ${t.amountCents}`; };
+  assert.deepEqual(pairs.map(([a, b]) => [show(a), show(b)]), [
+    ["BIXI 2026-08-08 10000", "BIXI 2026-08-10 -10000"],
+    ["LS SPIRULINA 2026-08-11 2150", "LS SPIRULINA 2026-08-12 -2150"]
+  ], "one Spirulina purchase stays; the shoe return and the hotel credit 19 days later stay refunds");
+  // Set by hand or put back by the person: never paired.
+  const marked = rows.map((r) => (r.merchantKey === "BIXI" ? { ...r, noPair: true } : r));
+  assert.equal(findReversals(marked).length, 1);
+});
+
+test("Uber's service is read before the 15-character cut; the obvious list matches cut keys by prefix", () => {
+  const key = (text) => merchantKey(text, { fixedWidth: true });
+  const uber = ["Opos Uber Canada/Ubertriptoron ", "Opos Uber Canada/Ubereatstoron ", "Opos Uber Canada/Uberonemtoron "].map(key);
+  assert.deepEqual(uber, ["UBER TRIP", "UBER EATS", "UBER ONE"]);
+  assert.equal(uber.includes("UBER CANADA/UBE"), false, "never collapsed by the cut");
+  const { transactions } = readStatement(SHAPES);
+  assert.deepEqual([...new Set(transactions.filter((t) => t.merchantKey.startsWith("UBER")).map((t) => t.merchantKey))], ["UBER TRIP", "UBER EATS", "UBER ONE"]);
+  // Cut keys still match the list: PROVIGO is a word-prefix of "PROVIGO GUILLAU".
+  assert.equal(key("Apos Provigo Guillaume   Montr "), "PROVIGO GUILLAU");
+  assert.equal(obviousDefault("PROVIGO GUILLAU"), "grocceries");
+  assert.equal(obviousDefault(key("Fpos Metro Plus Du Parc 1montr ")), "grocceries");
+  assert.equal(obviousDefault(key("Apos Coinamatic-1234 Ru Montr ")), "laundry");
+  assert.equal(obviousDefault("PROVIGOSOMETHING"), null, "a prefix of a word, not of characters");
+});
+
+test("bootstrap ticks: unticked when other purchases aren't in the tab, unless the obvious list agrees", () => {
+  const cats = [
+    { id: "1", name: "Eating Out", default_key: "eating_out" }, { id: "2", name: "Transportation", default_key: "transportation" },
+    { id: "3", name: "Grocceries", default_key: "grocceries" }, { id: "4", name: "Clothes", default_key: "clothes" }
+  ];
+  const flag = (merchantKey, categoryId, missing) => ruleFlags({ merchantKey, categoryId, missing }, cats, obviousDefault).untick;
+  assert.match(flag("VIA RAIL", "1", 1), /1 other purchase from this merchant isn't in the tab, so it may not always be Eating Out/);
+  assert.match(flag("HBV", "4", 1), /isn't in the tab/);
+  assert.equal(flag("UBER TRIP", "2", 2), null, "the obvious list says Transportation too: stays ticked");
+  assert.equal(flag("PROVIGO GUILLAU", "3", 1), null, "PROVIGO is on the obvious list as Grocceries");
+  assert.equal(flag("TIM HORTONS", "1", 0), null, "every purchase is in the tab");
+  assert.match(flag("UBER TRIP", "1", 0), /obvious-merchants list says Transportation/);
+});
+
+test("key versions: old keys follow moves across versions; a split store keeps every new key", () => {
+  const moves = [
+    { from_version: 1, from_key: "UBER CANADA/UBERTRIP", to_version: 2, to_key: "UBER TRIP" },
+    { from_version: 1, from_key: "MARCHE AVE DU PARC", to_version: 2, to_key: "MARCHE AVE DU P" }
+  ];
+  assert.deepEqual(resolve(moves, 1, "UBER CANADA/UBERTRIP"), ["UBER TRIP"]);
+  assert.deepEqual(resolve(moves, 1, "NOT MOVED"), []);
+  assert.deepEqual(resolve(moves, KEY_VERSION, "UBER TRIP"), ["UBER TRIP"], "already current");
+  // Moved to version 2, then unchanged by a later version (no move recorded): still followed.
+  assert.deepEqual(resolve(moves, 2, "UBER TRIP"), [], "no move from it at all: not moved");
+  assert.deepEqual(resolve([...moves, { from_version: 2, from_key: "STEAM PURCH", to_version: 3, to_key: "STEAM" }], 1, "UBER CANADA/UBERTRIP"), ["UBER TRIP"]);
+  assert.deepEqual(resolve([{ from_version: 2, from_key: "STEAM PURCH", to_version: 3, to_key: "STEAM" }], 2, "STEAM PURCH"), ["STEAM"]);
 });
 
 // ---- Through the API ----
@@ -174,11 +281,11 @@ test("import: rules and obvious merchants sort, the rest goes to To classify; re
   // A brand-new person: the obvious merchants are sorted, marked as such.
   const sorted = Object.fromEntries(data.categories.filter((c) => c.transactions.length).map((c) => [c.name, c.transactions.map((tx) => tx.classifiedBy)]));
   assert.deepEqual(sorted, { Transportation: ["obvious", "obvious"], Laundry: ["obvious", "obvious"] });
-  assert.equal(data.categories.find((c) => c.name === "Transportation").totalCents, 0, "a correction cancels the ride");
+  assert.equal(data.categories.find((c) => c.name === "Transportation").totalCents, 400, "a partial correction is a refund: 7.15 - 3.15");
   const keys = data.toClassify.map((g) => g.merchantKey).sort();
-  assert.ok(keys.includes("COSTCO WHOLESALE") && keys.includes("PHARMAPRIX"), "ambiguous merchants are asked about");
+  assert.ok(keys.includes("COSTCO WHOLESAL") && keys.includes("PHARMAPRIX"), "ambiguous merchants are asked about");
   assert.equal(data.toClassifySingle.length, 1, "the e-transfer, on its own");
-  assert.equal(data.totals.totalCents, 700, "only classified purchases count");
+  assert.equal(data.totals.totalCents, 1100, "only classified purchases count (laundry 7.00 + the ride after its partial refund 4.00)");
   assert.equal(data.excluded.length, 6, "interest is in September");
 
   const again = await ann.upload("/api/budget/imports", FIXTURE);
@@ -224,7 +331,7 @@ test("classifying: Always remembers the merchant (and wins over the obvious list
   const laundry = categoryId(data, "Laundry");
   assert.equal((await ann.patch(`/api/budget/categories/${laundry}`, { name: "Wash" })).status, 200);
   await ann.upload("/api/budget/imports", csv([["2026-10-04", "pos purchase", ["Coinamatic-9999 Rue Autre", "Montr"], "-3.75"]]));
-  assert.ok((await page(ann, "2026-10")).toClassify.some((g) => g.merchantKey === "COINAMATIC RUE AUTRE"));
+  assert.ok((await page(ann, "2026-10")).toClassify.some((g) => g.merchantKey === "COINAMATIC"));
 
   // Rules screen: change one, delete one (its rows go back to the obvious list or To classify).
   const rules = (await ann.get("/api/budget/rules")).body.rules;
@@ -274,10 +381,10 @@ test("e-transfers: bulk exclude per import, the auto-exclude setting, and any on
 test("Claude suggestions: only keys, amounts and categories sent; a certain answer over $150 isn't applied; counted", async (t) => {
   const sent = [];
   const answers = {
-    "FAKE THRIFT SHOP": ["Grocceries", "certain", true], // over $150
+    "FAKE THRIFT SHO": ["Grocceries", "certain", true], // over $150
     "TEST FITNESS CLUB INC": ["Tickets", "certain", true], // applied, to check
-    "FAKE BISTRO PLATEAU": ["Eating Out", "unsure", false], // a suggestion
-    "COSTCO WHOLESALE": ["Grocceries", "certain", true], // always ask
+    "FAKE BISTRO PLA": ["Eating Out", "unsure", false], // a suggestion
+    "COSTCO WHOLESAL": ["Grocceries", "certain", true], // always ask
     "STEAMGAMES.COM": ["Clothes", "certain", true] // never Clothes
   };
   const suggester = createBudgetSuggester({
@@ -302,10 +409,10 @@ test("Claude suggestions: only keys, amounts and categories sent; a certain answ
   assert.equal(sent.length, 1, "one call per import");
   const message = JSON.stringify(sent[0].messages);
   assert.equal(/2026-|Apos|Montr|Interac|Pc From|statement/.test(message), false, `nothing but keys and amounts: ${message}`);
-  assert.ok(message.includes("FAKE THRIFT SHOP") && message.includes("212.00"));
+  assert.ok(message.includes("FAKE THRIFT SHO") && message.includes("212.00"));
   const data = await page(ann);
   assert.deepEqual(data.checkThese.map((tx) => [tx.merchantKey, tx.classifiedBy]), [["TEST FITNESS CLUB INC", "suggested"]]);
-  for (const key of ["FAKE THRIFT SHOP", "COSTCO WHOLESALE", "STEAMGAMES.COM", "FAKE BISTRO PLATEAU"]) {
+  for (const key of ["FAKE THRIFT SHO", "COSTCO WHOLESAL", "STEAMGAMES.COM", "FAKE BISTRO PLA"]) {
     const group = data.toClassify.find((g) => g.merchantKey === key);
     assert.ok(group, `${key} still to classify`);
     assert.ok(group.suggestion, `${key} has a one-tap suggestion`);
@@ -345,11 +452,11 @@ test("bootstrap: reads the hand-filled tab, shows matched / ambiguous / unmatche
   assert.equal(report.tab, "August September");
   assert.deepEqual(report.months, ["August 2026", "September 2026"]);
   assert.deepEqual(report.rules.map((r) => `${r.merchantKey} → ${r.category}`).sort(), [
-    "COINAMATIC RUE TEST → Laundry", "SPOTIFY → Subscriptions", "TIM HORTONS → Eating Out", "UBER CANADA/UBERTRIP → Transportation"
+    "COINAMATIC → Laundry", "SPOTIFY → Subscriptions", "TIM HORTONS → Eating Out", "UBER TRIP → Transportation"
   ]);
   assert.equal(report.matched.length, 7);
   assert.deepEqual(report.ambiguous.map((a) => `${a.merchantKey}: ${a.candidates.sort().join(" or ")}`).sort(), [
-    "COSTCO WHOLESALE: Grocceries or House Things", "FAKE BISTRO PLATEAU: Drinks Out or Eating Out", "FAKE BISTRO PLATEAU: Drinks Out or Eating Out"
+    "COSTCO WHOLESAL: Grocceries or House Things", "FAKE BISTRO PLA: Drinks Out or Eating Out", "FAKE BISTRO PLA: Drinks Out or Eating Out"
   ]);
   assert.equal(report.unmatched.length, 6);
   assert.ok(report.unmatched.some((u) => /Gam, which isn't one of your categories/.test(u.note || "")));
@@ -366,7 +473,7 @@ test("bootstrap: reads the hand-filled tab, shows matched / ambiguous / unmatche
   const data = await page(ann);
   assert.equal(data.categories.find((c) => c.name === "Drinks").transactions[0].classifiedBy, "bootstrap", "the e-transfer, one by one");
   assert.equal((await database.query("SELECT COUNT(*)::int AS n FROM merchant_rules WHERE merchant_key = 'TIM HORTONS'")).rows[0].n, 0);
-  assert.deepEqual(data.toClassify.find((g) => g.merchantKey === "COSTCO WHOLESALE").candidateIds.map((id) => data.categories.find((c) => c.id === id).name).sort(), ["Grocceries", "House Things"]);
+  assert.deepEqual(data.toClassify.find((g) => g.merchantKey === "COSTCO WHOLESAL").candidateIds.map((id) => data.categories.find((c) => c.id === id).name).sort(), ["Grocceries", "House Things"]);
   assert.equal(JSON.stringify(sheet.tabs), before, "the sheet was only read");
   assert.equal(sheet.writes.length, 0);
 });
@@ -417,7 +524,7 @@ test("sheet sync: preview first, Transactions tab two-way, month tabs with formu
   assert.deepEqual(second.body.fromSheet.map((c) => c.category), ["Eating Out"]);
   let data = await page(ann, "2026-10");
   assert.deepEqual(data.categories.find((c) => c.name === "Eating Out").transactions.map((tx) => tx.classifiedBy), ["sheet"]);
-  assert.deepEqual((await ann.get("/api/budget/rules")).body.rules.map((r) => [r.merchantKey, r.source]), [["FAKE CORNER CAFE", "sheet"]]);
+  assert.deepEqual((await ann.get("/api/budget/rules")).body.rules.map((r) => [r.merchantKey, r.source]), [["FAKE CORNER CAF", "sheet"]]);
   assert.equal(sheet.grid("October")[1][2], 5.75, "the month tab follows");
 
   // 4. Changed in both places: neither wins; the sheet cell is left; the person chooses.
@@ -572,4 +679,82 @@ test("per person: same CSV for two people, rules and categories never cross, oth
     assert.equal((await database.query(`SELECT COUNT(*)::int AS n FROM ${table} WHERE user_id = $1`, [amy.id])).rows[0].n, 0, table);
   }
   assert.equal(await snapshot(bob.id), bobBefore);
+});
+
+test("holds through the API: paired on import, hidden and not counted; putting one back puts back both for good", async (t) => {
+  const { owner } = await budgetApp(t);
+  const ann = await owner();
+  const made = await ann.upload("/api/budget/imports", SHAPES);
+  assert.equal(made.status, 201, made.text);
+  assert.equal(made.body.import.added, 24);
+  assert.equal(made.body.import.reversed, 2);
+  assert.equal(made.body.import.ignored, 1);
+  let data = await page(ann);
+  assert.equal(data.reversed.length, 4);
+  assert.ok(data.reversed.every((tx) => tx.excludedReason === "reversed" && tx.pairedId));
+  assert.equal(data.excluded.some((tx) => tx.excludedReason === "reversed"), false, "kept apart from Excluded");
+  const open = (key) => data.toClassify.find((g) => g.merchantKey === key);
+  assert.equal(open("LS SPIRULINA").count, 1, "one Spirulina purchase is still a purchase");
+  assert.deepEqual(open("FAKE SHOE STORE").transactions.map((tx) => tx.amountCents), [-3000], "a credit with no purchase is a refund");
+  assert.ok(open("UBER EATS") && !open("UBER TRIP"));
+  const transport = data.categories.find((c) => c.name === "Transportation");
+  assert.deepEqual(transport.transactions.map((tx) => tx.merchantKey).sort(), ["BIXI", "UBER TRIP"], "the $100 Bixi hold isn't counted");
+  assert.equal(transport.totalCents, 1234 + 325);
+
+  // Put the Bixi hold back: both halves return, and a new import doesn't pair them again.
+  const hold = data.reversed.find((tx) => tx.merchantKey === "BIXI" && tx.amountCents === 10000);
+  assert.equal((await ann.post(`/api/budget/transactions/${hold.id}/exclude`, { excluded: false })).status, 200);
+  data = await page(ann);
+  assert.equal(data.reversed.length, 2);
+  assert.equal((await ann.upload("/api/budget/imports", SHAPES)).body.import.reversed, 0);
+  data = await page(ann);
+  assert.equal(data.reversed.length, 2);
+  const back = data.toClassify.find((g) => g.merchantKey === "BIXI");
+  assert.deepEqual(back.transactions.map((tx) => tx.amountCents).sort((a, b) => a - b), [-10000, 10000], "both back in To classify");
+});
+
+test("key versions through the API: re-uploading recomputes old keys, and saved rules move with them", async (t) => {
+  const { owner, database } = await budgetApp(t);
+  const ann = await owner();
+  assert.equal((await ann.upload("/api/budget/imports", SHAPES)).status, 201);
+  let data = await page(ann);
+  const eatingOut = categoryId(data, "Eating Out");
+  const groceries = categoryId(data, "Grocceries");
+  // Make it look like migration 035's version 1: old keys, no saved merchant text, old rules.
+  const q = (sql, params) => database.query(sql, [ann.id, ...params]);
+  await q(`UPDATE budget_transactions SET merchant_key = 'UBER CANADA/UBERTRIP', merchant_text = NULL, key_version = 1,
+    category_id = $2, classified_by = 'rule' WHERE user_id = $1 AND merchant_key = 'UBER TRIP'`, [eatingOut]);
+  await q(`UPDATE budget_transactions SET merchant_key = 'MARCHE AVE DU PARC', merchant_text = NULL, key_version = 1
+    WHERE user_id = $1 AND description LIKE 'Fpos Marche%'`, []);
+  await q("UPDATE budget_transactions SET merchant_text = NULL, key_version = 1 WHERE user_id = $1 AND merchant_key = 'CHIPOTLE'", []);
+  for (const [key, category] of [["UBER CANADA/UBERTRIP", eatingOut], ["MARCHE AVE DU PARC", groceries], ["GONE STORE", groceries]]) {
+    await q("INSERT INTO merchant_rules (user_id, merchant_key, category_id, source, key_version) VALUES ($1, $2, $3, 'user', 1)", [key, category]);
+  }
+  let rules = (await ann.get("/api/budget/rules")).body.rules;
+  const ruleOf = (key) => rules.find((r) => r.merchantKey === key);
+  assert.equal(ruleOf("UBER CANADA/UBERTRIP").stale, false, "rows not uploaded again still have its key");
+  assert.equal(ruleOf("GONE STORE").stale, true, "no row has its key: shown, never guessed at");
+
+  // Upload the same file again: nothing new, keys recomputed, the rules follow.
+  const again = await ann.upload("/api/budget/imports", SHAPES);
+  assert.equal(again.body.import.added, 0);
+  assert.equal(again.body.import.rekeyed, 5, "the 5 rows from the old version (1 Uber trip, 1 Marche, 3 Chipotle)");
+  rules = (await ann.get("/api/budget/rules")).body.rules;
+  assert.equal(ruleOf("UBER CANADA/UBERTRIP"), undefined);
+  assert.equal(ruleOf("MARCHE AVE DU PARC"), undefined);
+  assert.equal(ruleOf("UBER TRIP").categoryId, eatingOut, "the person's rule, under its new key");
+  assert.equal(ruleOf("MARCHE AVE DU P").categoryId, groceries);
+  assert.equal(ruleOf("GONE STORE").stale, true);
+  const { rows: versions } = await q("SELECT DISTINCT key_version FROM merchant_rules WHERE user_id = $1 AND merchant_key <> 'GONE STORE'", []);
+  assert.deepEqual(versions.map((r) => r.key_version), [KEY_VERSION]);
+  data = await page(ann);
+  // All three forms of the Marche store now sort by the moved rule.
+  const marche = data.categories.find((c) => c.name === "Grocceries").transactions.filter((tx) => tx.merchantKey === "MARCHE AVE DU P");
+  assert.equal(marche.length, 3);
+  assert.ok(data.categories.find((c) => c.name === "Eating Out").transactions.some((tx) => tx.merchantKey === "UBER TRIP"));
+  const { rows: moves } = await q("SELECT from_key, to_key FROM budget_key_moves WHERE user_id = $1 ORDER BY from_key", []);
+  assert.deepEqual(moves.map((m) => `${m.from_key} -> ${m.to_key}`), ["MARCHE AVE DU PARC -> MARCHE AVE DU P", "UBER CANADA/UBERTRIP -> UBER TRIP"]);
+  const { rows: texts } = await q("SELECT merchant_text FROM budget_transactions WHERE user_id = $1 AND merchant_text IS NOT NULL", []);
+  assert.equal(texts.some((r) => /\d{8,}/.test(r.merchant_text)), false, "no long digit run is saved");
+  assert.ok(texts.some((r) => r.merchant_text.startsWith("###############")), "the Bixi reference is masked, its length kept");
 });

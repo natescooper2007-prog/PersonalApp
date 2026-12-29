@@ -167,3 +167,4 @@ summary.bg-h2 { min-height: 44px; cursor: pointer; }
   .bg-stat strong { font-size: 1rem; }
   .bg-cat { gap: 6px; padding: 10px; }
 }
+.bg-warn { color: var(--bg-warn); display: block; }

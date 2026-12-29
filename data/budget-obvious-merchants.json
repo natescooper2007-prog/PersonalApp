@@ -1,12 +1,9 @@
 {
-  "about": "Written by hand and checked in; never built from anyone's data. Each entry maps the start of a merchant key (core/budget-normalize.js) to a built-in category by its default key, and only applies while the person still has that category unchanged. Only merchants that can't reasonably be anything else. alwaysAsk merchants are never sorted automatically (by this list or by a Claude suggestion): pharmacies, warehouse and general stores, convenience stores.",
+  "about": "Written by hand and checked in; never built from anyone's data. Each entry maps the start of a merchant key (core/budget-normalize.js) to a built-in category by its default key, and only applies while the person still has that category unchanged. Only merchants that can't reasonably be anything else. alwaysAsk merchants are never sorted automatically (by this list or by a Claude suggestion): pharmacies, warehouse and general stores, convenience stores. Left off on purpose: VIA RAIL (tickets are transport, food on board isn't) and UBER EATS (food, not transport).",
   "merchants": [
     { "match": "STM", "category": "transportation" },
     { "match": "OPUS", "category": "transportation" },
-    { "match": "UBER CANADA/UBERTRIP", "category": "transportation" },
     { "match": "UBER TRIP", "category": "transportation" },
-    { "match": "UBERTRIP", "category": "transportation" },
-    { "match": "VIA RAIL", "category": "transportation" },
     { "match": "GO TRANSIT", "category": "transportation" },
     { "match": "BIXI", "category": "transportation" },
     { "match": "IGA", "category": "grocceries" },
