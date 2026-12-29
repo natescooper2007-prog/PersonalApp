@@ -229,6 +229,14 @@ async function fillAccount(ann, database) {
   await ok("shopping", await ann.post("/api/shopping/categories", {
     title: "ALPHA bags", notesText: "ALPHA notes", groups: ["Top"], brands: [{ name: "ALPHA brand", group: "Top", tags: [] }]
   }));
+  // Budget: an import (a merchant, a refund, a transfer), her own category and a rule.
+  const statement = "\uFEFFFilter,Date,Description,Sub-description,Type of Transaction,Amount,Balance\r\n" +
+    '"","2026-12-10","pos purchase","Apos ALPHA Shop          Montr ","Debit","-12.34","100.00"\r\n' +
+    '"","2026-12-11","pos return","Apos ALPHA Shop          Montr ","Credit","2.00","102.00"\r\n' +
+    '"","2026-12-12","customer transfer dr.","Mb-Transfer ","Debit","-50.00","52.00"\r\n';
+  await ok("budget import", await ann.upload("/api/budget/imports", statement));
+  const budgetCategory = await ok("budget category", await ann.post("/api/budget/categories", { name: "ALPHA things", necessary: true }));
+  await ok("budget rule", await ann.post("/api/budget/merchants/classify", { merchantKey: "ALPHA SHOP", categoryId: budgetCategory.category.id }));
   await ok("garmin key", await ann.put("/api/settings/connections/garmin", { apiKey: "ALPHA-garmin-key" }));
   await database.query(
     `INSERT INTO garmin_activities (user_id, garmin_activity_id, type_key, category, name, start_time, start_time_local, local_date, duration_seconds)

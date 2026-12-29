@@ -44,11 +44,23 @@ async function uploadPdf(url, file) {
   return handleResponse(response, url);
 }
 
+// A text file (a CSV) as the request body.
+async function uploadText(url, text, type = "text/csv") {
+  const response = await fetch(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": type },
+    body: text
+  });
+  return handleResponse(response, url);
+}
+
 export const api = {
   get: (url) => request("GET", url),
   post: (url, body = {}, options) => request("POST", url, body, options),
   put: (url, body = {}) => request("PUT", url, body),
   patch: (url, body = {}) => request("PATCH", url, body),
   delete: (url) => request("DELETE", url),
-  uploadPdf: (url, file) => uploadPdf(url, file)
+  uploadPdf: (url, file) => uploadPdf(url, file),
+  uploadText: (url, text, type) => uploadText(url, text, type)
 };

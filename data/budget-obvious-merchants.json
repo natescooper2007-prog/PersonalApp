@@ -1,0 +1,31 @@
+{
+  "about": "Written by hand and checked in; never built from anyone's data. Each entry maps the start of a merchant key (core/budget-normalize.js) to a built-in category by its default key, and only applies while the person still has that category unchanged. Only merchants that can't reasonably be anything else. alwaysAsk merchants are never sorted automatically (by this list or by a Claude suggestion): pharmacies, warehouse and general stores, convenience stores.",
+  "merchants": [
+    { "match": "STM", "category": "transportation" },
+    { "match": "OPUS", "category": "transportation" },
+    { "match": "UBER CANADA/UBERTRIP", "category": "transportation" },
+    { "match": "UBER TRIP", "category": "transportation" },
+    { "match": "UBERTRIP", "category": "transportation" },
+    { "match": "VIA RAIL", "category": "transportation" },
+    { "match": "GO TRANSIT", "category": "transportation" },
+    { "match": "BIXI", "category": "transportation" },
+    { "match": "IGA", "category": "grocceries" },
+    { "match": "METRO", "category": "grocceries" },
+    { "match": "MAXI", "category": "grocceries" },
+    { "match": "PROVIGO", "category": "grocceries" },
+    { "match": "LOBLAWS", "category": "grocceries" },
+    { "match": "SUPER C", "category": "grocceries" },
+    { "match": "NETFLIX", "category": "subscriptions" },
+    { "match": "SPOTIFY", "category": "subscriptions" },
+    { "match": "APPLE.COM/BILL", "category": "subscriptions" },
+    { "match": "DISNEY PLUS", "category": "subscriptions" },
+    { "match": "DISNEYPLUS", "category": "subscriptions" },
+    { "match": "COINAMATIC", "category": "laundry" },
+    { "match": "TICKETMASTER", "category": "tickets" }
+  ],
+  "alwaysAsk": [
+    "PHARMA", "PHARMACY", "PHARMACIE", "PHARMAPRIX", "SHOPPERS", "JEAN COUTU", "REXALL", "UNIPRIX", "FAMILIPRIX", "PROXIM", "BRUNET",
+    "COSTCO", "AMAZON", "AMZN", "WALMART", "DOLLARAMA", "CANADIAN TIRE", "WINNERS", "TARGET",
+    "DEPANNEUR", "DEP", "COUCHE-TARD", "CIRCLE K", "7-ELEVEN", "CONVENIENCE"
+  ]
+}

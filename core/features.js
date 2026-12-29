@@ -150,6 +150,10 @@ const FEATURES = [
     claude: ["shopping"],
     description: "Brands you like, by category, from your own notes." },
 
+  { id: "budget", title: "Budget", icon: "wallet", module: "budget", route: "/budget", subpages: true, defaultOn: false,
+    connections: ["budget_sheet"], claude: ["budget"],
+    description: "Your bank CSV sorted into your own categories, Necessary vs Unnecessary, by month, with your Google Sheet." },
+
   // feature:new adds new sections above this line (so Settings and Admin stay last).
 
   { id: "settings", title: "Settings", icon: "settings", module: "settings", route: "/settings", subpages: true, system: "always",

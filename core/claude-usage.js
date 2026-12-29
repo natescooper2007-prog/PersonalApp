@@ -13,7 +13,8 @@ const FEATURES = {
   grocery: "Grocery categories",
   job_extract: "Job posting quick add",
   resume: "Resume picking",
-  shopping: "Shopping notes"
+  shopping: "Shopping notes",
+  budget: "Budget suggestions"
 };
 const OWNER_DEFAULT_CAP = 1000;
 const FALLBACK_DEFAULT_CAP = 100;

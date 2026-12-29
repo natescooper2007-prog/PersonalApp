@@ -196,6 +196,42 @@ function createSheetsClient({
       return { sheetId, title, rowCount: gridProperties.rowCount, columnCount: gridProperties.columnCount };
     },
 
+    // Cells as typed (formulas as "=…", numbers as numbers), one array of rows per range.
+    async readFormulas(ranges) {
+      if (!ranges.length) return [];
+      const result = await call((s) => s.spreadsheets.values.batchGet({
+        spreadsheetId,
+        ranges,
+        valueRenderOption: "FORMULA",
+        dateTimeRenderOption: "FORMATTED_STRING"
+      }));
+      return (result.data.valueRanges || []).map((range) => range.values || []);
+    },
+
+    // A copy of a tab, placed right after it, under a new title -> { sheetId, title }.
+    async duplicateTab(sheetId, newTitle, index) {
+      const result = await call((s) => s.spreadsheets.batchUpdate({
+        spreadsheetId,
+        requestBody: { requests: [{ duplicateSheet: { sourceSheetId: sheetId, newSheetName: newTitle, ...(index !== undefined && { insertSheetIndex: index }) } }] }
+      }));
+      return { sheetId: result.data.replies[0].duplicateSheet.properties.sheetId, title: newTitle };
+    },
+
+    // Empties every value in a tab (formatting stays). Only called after a backup.
+    async clearTab(title) {
+      await call((s) => s.spreadsheets.values.clear({ spreadsheetId, range: quoteTab(title) }));
+    },
+
+    // A block of rows from a top-left cell: [{ range: "'Tab'!A1", rows: [[...]] }], as typed
+    // (formulas work, "2026-08-03" becomes a date).
+    async writeRows(blocks) {
+      if (!blocks.length) return;
+      await call((s) => s.spreadsheets.values.batchUpdate({
+        spreadsheetId,
+        requestBody: { valueInputOption: "USER_ENTERED", data: blocks.map(({ range, rows }) => ({ range, values: rows })) }
+      }));
+    },
+
     // Adds empty rows or columns at the end of a tab (never removes any).
     async appendDimension(sheetId, dimension, length) {
       if (length <= 0) return;

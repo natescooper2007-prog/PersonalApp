@@ -23,7 +23,8 @@ const STUBS = {
   work: { extractor: null, picker: null, postingFetcher: async () => { throw new PostingError("No network in tests."); } },
   dragonvale: { fetchImpl: async () => { throw new Error("No network in tests."); } },
   shopping: { parser: null },
-  "plan-workouts": { autoSyncPlans: false }
+  "plan-workouts": { autoSyncPlans: false },
+  budget: { suggester: null }
 };
 const sections = sectionRouters().map((section) =>
   ({ ...section, createRouter: (deps) => section.createRouter({ ...STUBS[section.id], ...deps }) }));
@@ -56,14 +57,14 @@ async function start(t, options = {}) {
   // A browser with its own cookie.
   function browser() {
     const jar = new Map();
-    async function request(method, url, body) {
+    async function request(method, url, body, { rawType = null } = {}) {
       const cookie = [...jar].map(([name, value]) => `${name}=${value}`).join("; ");
       if (method === "GET" || method === "HEAD") body = undefined;
       const response = await fetch(base + url, {
         method,
         redirect: "manual",
-        headers: { ...(cookie && { cookie }), ...(body !== undefined && { "Content-Type": "application/json" }) },
-        body: body === undefined ? undefined : JSON.stringify(body)
+        headers: { ...(cookie && { cookie }), ...(body !== undefined && { "Content-Type": rawType || "application/json" }) },
+        body: body === undefined ? undefined : rawType ? body : JSON.stringify(body)
       });
       for (const set of response.headers.getSetCookie()) {
         const [pair] = set.split(";");
@@ -83,7 +84,9 @@ async function start(t, options = {}) {
       post: (url, body = {}) => request("POST", url, body),
       put: (url, body = {}) => request("PUT", url, body),
       patch: (url, body = {}) => request("PATCH", url, body),
-      delete: (url) => request("DELETE", url)
+      delete: (url) => request("DELETE", url),
+      // A raw body (a CSV file).
+      upload: (url, text, type = "text/csv") => request("POST", url, text, { rawType: type })
     };
   }
 

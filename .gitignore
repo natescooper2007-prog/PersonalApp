@@ -6,3 +6,6 @@ node_modules/
 # Google service account key files (the app reads the key from GOOGLE_SERVICE_ACCOUNT_JSON_BASE64)
 strategic-reef-*.json
 *-service-account*.json
+
+# Real bank exports and other private files (never committed)
+private/

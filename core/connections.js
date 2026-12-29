@@ -7,7 +7,7 @@ const { createTokenCrypto } = require("./token-crypto");
 const { featuresNeeding } = require("./features");
 const { filterUsersWith } = require("./feature-access");
 
-const KINDS = ["brightspace", "garmin", "recipe_site", "work_sheet", "dragonvale_sheet", "portfolio", "email_intake"];
+const KINDS = ["brightspace", "garmin", "recipe_site", "work_sheet", "dragonvale_sheet", "portfolio", "email_intake", "budget_sheet"];
 const TAB_KEYS = ["contacts", "companies", "applications", "accounts"];
 const MAX_SECRET = 4000;
 
@@ -55,6 +55,13 @@ function sheetId(value) {
   return id;
 }
 
+// The first month that goes to the Budget sheet ("2026-08"); earlier months stay in the app.
+function startMonth(value) {
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(text)) throw new ConnectionError("Enter the first month for the sheet as YYYY-MM, like 2026-08.");
+  return text;
+}
+
 function tabNames(raw) {
   const tabs = {};
   if (raw === undefined || raw === null) return tabs;
@@ -86,6 +93,8 @@ function validate(kind, body = {}, existing = null) {
       return { config: { sheetId: sheetId(body.sheetId ?? existing?.config.sheetId), tabs: tabNames(body.tabs ?? existing?.config.tabs) }, secret: null };
     case "dragonvale_sheet":
       return { config: { sheetId: sheetId(body.sheetId ?? existing?.config.sheetId) }, secret: null };
+    case "budget_sheet":
+      return { config: { sheetId: sheetId(body.sheetId ?? existing?.config.sheetId), startMonth: startMonth(body.startMonth ?? existing?.config.startMonth) }, secret: null };
     default:
       throw new ConnectionError("Unknown connection.", 404);
   }

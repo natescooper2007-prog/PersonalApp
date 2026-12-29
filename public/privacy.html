@@ -19,6 +19,7 @@
       <li><strong>Your account:</strong> your username, your time zone, and a hash of your password (never the password itself).</li>
       <li><strong>What you add:</strong> to-dos, ideas, reminders, school courses and deadlines, workouts, recipe cards and grocery sorting fixes, triathlon checklists, DragonVale progress, and Work contacts, applications, notes and resumes. Saved Work account passwords are encrypted.</li>
       <li><strong>What your connections bring in:</strong> deadlines from your Brightspace feed, Garmin activity summaries (type, date, time, distance), and deadlines found in emails your Gmail script sends. For emails, the Hub keeps only the sender, the subject and the deadlines it found, never the email itself.</li>
+      <li><strong>Your budget:</strong> from each bank CSV you upload, only the date, the description, the bank's label and the amount of each transaction, plus your categories, merchant rules and a short record of each upload. The file itself and its name aren't kept, the balance column is dropped, and every run of 8 or more digits (account and card numbers) is removed from descriptions before anything is saved.</li>
       <li><strong>Your connection settings:</strong> feed addresses and keys are encrypted, and the app only ever shows their last 4 characters.</li>
     </ul>
     <p>Google Calendar events are read when you open School and aren't stored. Uploaded syllabus PDFs and their text aren't kept, only the deadlines you approve.</p>
@@ -26,6 +27,7 @@
     <h2>Who sees it</h2>
     <ul>
       <li>Only you. Other people with accounts can't see your data.</li>
+      <li>Your budget and other financial data are yours alone: the person who runs the Hub can't see them either. Admin pages show accounts and features, never budget data, totals or rules.</li>
       <li>Your data isn't sold or shared, and isn't used for ads. There's no tracking or analytics. The one cookie keeps you logged in.</li>
       <li>The Hub runs on Render (the server) and Neon (the database).</li>
       <li>Things you connect get what they need: your Google Sheets get the rows you sync, and your recipe site gets your grocery list changes.</li>
@@ -40,6 +42,7 @@
       <li><strong>Grocery list:</strong> item names Claude hasn't sorted before (names only).</li>
       <li><strong>Job quick add:</strong> the text of the job posting page.</li>
       <li><strong>Resumes:</strong> your portfolio and the job description.</li>
+      <li><strong>Budget suggestions:</strong> for merchants you haven't sorted yet, only the shortened merchant name (like "TIM HORTONS"), one amount and your category names. Never dates, full descriptions or account details.</li>
     </ul>
     <p>Anthropic processes this under its API terms (<a href="https://www.anthropic.com/legal" rel="noopener">anthropic.com/legal</a>). Nothing else is sent to Claude.</p>
 

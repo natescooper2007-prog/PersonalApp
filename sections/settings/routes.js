@@ -272,6 +272,10 @@ function createRouter({
       const tabs = await createChecklistSheets(connection.config.sheetId).listTabs();
       return `Connected: ${tabs.length} tab${tabs.length === 1 ? "" : "s"}.`;
     },
+    async budget_sheet(userId, connection) {
+      const tabs = await createSheetsClient({ spreadsheetId: connection.config.sheetId }).listTabs();
+      return `Connected: ${tabs.length} tab${tabs.length === 1 ? "" : "s"}.`;
+    },
     async portfolio(userId, connection) {
       const { portfolio } = await loadPortfolio({ url: connection.config.url, apiKey: connection.secret || "" });
       return `Connected: ${portfolio.experience.length} experience item${portfolio.experience.length === 1 ? "" : "s"}.`;

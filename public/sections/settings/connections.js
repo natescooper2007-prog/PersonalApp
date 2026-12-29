@@ -72,6 +72,17 @@ const CARDS = [
     sheet: true,
     fields: [{ name: "sheetId", label: "Sheet link", placeholder: "https://docs.google.com/spreadsheets/d/…" }],
     check: "Check"
+  },
+  {
+    kind: "budget_sheet",
+    title: "Budget Google Sheet",
+    intro: "Your budget in your own sheet: a Transactions tab you can edit (categories come back to the app) and a tab per month. Months before the first month stay in the app only.",
+    sheet: true,
+    fields: [
+      { name: "sheetId", label: "Sheet link", placeholder: "https://docs.google.com/spreadsheets/d/…" },
+      { name: "startMonth", label: "First month in the sheet (YYYY-MM)", placeholder: "2026-08" }
+    ],
+    check: "Check"
   }
 ];
 
